@@ -183,6 +183,82 @@ export function startWebServer(config: WebConfig): Server {
     response.json({ ok: true, skipped: skipped?.title ?? null });
   });
 
+  app.post('/api/pause', requireAuth, (request, response) => {
+    const paused = Boolean((request.body as { paused?: unknown }).paused);
+    const changed = session.setMusicPaused(paused);
+    response.json({ ok: true, paused: session.musicPaused, changed });
+  });
+
+  // --- queue manipulation -------------------------------------------------
+  // Entries are addressed by their stable id rather than position: the queue can
+  // advance between the browser rendering a row and the click arriving, and an
+  // index would then act on whatever had shifted into that slot.
+
+  const requireId = (request: Request, response: Response): string | undefined => {
+    const id = (request.body as { id?: unknown }).id;
+    if (typeof id !== 'string' || id.length === 0) {
+      response.status(400).json({ error: 'Missing entry id.' });
+      return undefined;
+    }
+    return id;
+  };
+
+  app.post('/api/queue/remove', requireAuth, (request, response) => {
+    const id = requireId(request, response);
+    if (!id) return;
+
+    const removed = session.removeFromQueue(id);
+    if (!removed) {
+      response.status(404).json({ error: 'That track is no longer in the queue.' });
+      return;
+    }
+    response.json({ ok: true, title: removed.title });
+  });
+
+  app.post('/api/queue/playnow', requireAuth, (request, response) => {
+    if (!requireVoice(response)) return;
+    const id = requireId(request, response);
+    if (!id) return;
+
+    const entry = session.playNow(id);
+    if (!entry) {
+      response.status(404).json({ error: 'That track is no longer in the queue.' });
+      return;
+    }
+    response.json({ ok: true, title: entry.title });
+  });
+
+  app.post('/api/queue/move', requireAuth, (request, response) => {
+    const id = requireId(request, response);
+    if (!id) return;
+
+    const index = Number((request.body as { index?: unknown }).index);
+    if (!Number.isInteger(index) || index < 0) {
+      response.status(400).json({ error: 'index must be a non-negative integer.' });
+      return;
+    }
+
+    if (!session.moveInQueue(id, index)) {
+      response.status(404).json({ error: 'That track is no longer in the queue.' });
+      return;
+    }
+    response.json({ ok: true });
+  });
+
+  app.post('/api/queue/shuffle', requireAuth, (_request, response) => {
+    response.json({ ok: true, count: session.shuffleQueue() });
+  });
+
+  app.post('/api/queue/clear', requireAuth, (_request, response) => {
+    response.json({ ok: true, removed: session.clearQueue() });
+  });
+
+  app.post('/api/queue/repeat', requireAuth, (request, response) => {
+    const repeat = Boolean((request.body as { repeat?: unknown }).repeat);
+    session.setRepeat(repeat);
+    response.json({ ok: true, repeat: session.repeat });
+  });
+
   app.post('/api/stop', requireAuth, (request, response) => {
     const layer = (request.body as { layer?: string }).layer ?? 'all';
 
