@@ -243,14 +243,19 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full
 ProtectHome=true
-ReadWritePaths=/opt/dragon-bot/sounds
+ReadWritePaths=/opt/dragon-bot/sounds /opt/dragon-bot/data
 
 [Install]
 WantedBy=multi-user.target
 ```
 
-`WorkingDirectory` matters — the app resolves `sounds/` and `web/` relative to the
-process working directory, so the service will not find them if this is wrong.
+`WorkingDirectory` matters — the app resolves `sounds/`, `web/` and `data/` relative
+to the process working directory, so the service will not find them if this is wrong.
+
+`data/` holds the panel's user allowlist and active sessions. It is writable under
+`ProtectSystem=full` regardless, since that only locks `/usr`, `/boot` and `/etc` —
+but naming it keeps the unit honest about what the service writes, and keeps it
+working if anyone tightens that to `strict` later.
 
 Register the slash commands once, then start:
 
