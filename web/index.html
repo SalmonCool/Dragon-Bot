@@ -38,81 +38,124 @@
         The bot is not in a voice channel. Run <code>/summon</code> in Discord.
       </div>
 
-      <div class="grid">
-        <section class="panel">
-          <h2>Music</h2>
-          <div id="music-current" class="now-playing empty">Nothing playing</div>
+      <div class="layout">
+        <!-- Left: one collapsible row per layer. -->
+        <div class="rows">
+          <details class="row" id="row-music" open>
+            <summary>
+              <span class="row-name">Music</span>
+              <span class="row-summary" id="music-summary">Nothing playing</span>
+            </summary>
 
-          <div class="row">
-            <button id="skip">Skip</button>
-            <button id="stop-music" class="danger">Stop &amp; clear</button>
-          </div>
+            <div class="row-body">
+              <div id="music-current" class="now-playing empty">Nothing playing</div>
 
-          <h3>Queue <span id="queue-count" class="muted"></span></h3>
-          <ol id="queue" class="queue"></ol>
+              <div class="controls">
+                <button id="pause" class="small">Pause</button>
+                <button id="skip" class="small">Skip</button>
+                <label class="checkbox small">
+                  <input id="repeat" type="checkbox" />
+                  Repeat queue
+                </label>
+              </div>
 
-          <h3>Add a track</h3>
-          <div class="row">
-            <input id="play-input" list="tracks-list" placeholder="Track name or YouTube URL" />
-            <datalist id="tracks-list"></datalist>
-          </div>
-          <div class="row">
-            <label class="checkbox">
-              <input id="play-loop" type="checkbox" />
-              Loop
-            </label>
-            <button id="play">Queue</button>
-          </div>
+              <h3>
+                Queue <span id="queue-count" class="muted"></span>
+                <span class="h3-actions">
+                  <button id="shuffle" class="tiny">Shuffle</button>
+                  <button id="clear-queue" class="tiny danger">Clear</button>
+                </span>
+              </h3>
+              <ol id="queue" class="queue"></ol>
 
-          <h3>Quick picks</h3>
-          <div id="music-board" class="board"></div>
-        </section>
+              <h3>Add a track, playlist or album</h3>
+              <div class="controls">
+                <input
+                  id="play-input"
+                  list="tracks-list"
+                  placeholder="Name, YouTube / Spotify link, or playlist"
+                />
+                <datalist id="tracks-list"></datalist>
+              </div>
+              <div class="controls">
+                <label class="checkbox small">
+                  <input id="play-loop" type="checkbox" />
+                  Loop
+                </label>
+                <button id="play">Queue</button>
+              </div>
 
-        <section class="panel">
-          <h2>Ambience</h2>
-          <div id="ambience-current" class="now-playing empty">No ambience</div>
+              <h3>Quick picks</h3>
+              <div id="music-board" class="board"></div>
+            </div>
+          </details>
 
-          <div class="row">
-            <input id="ambience-input" list="tracks-list" placeholder="Track name or YouTube URL" />
-          </div>
-          <div class="row">
-            <button id="ambience-set">Set</button>
-            <button id="ambience-stop" class="danger">Stop</button>
-          </div>
+          <details class="row" id="row-ambience">
+            <summary>
+              <span class="row-name">Ambience</span>
+              <span class="row-summary" id="ambience-summary">None</span>
+            </summary>
 
-          <h3>Quick picks</h3>
-          <div id="ambience-board" class="board"></div>
-        </section>
+            <div class="row-body">
+              <div id="ambience-current" class="now-playing empty">No ambience</div>
 
-        <section class="panel">
-          <h2>Sound effects</h2>
-          <div class="row">
-            <button id="stop-sfx" class="danger">Silence all effects</button>
-          </div>
-          <div id="sfx-active" class="muted small"></div>
+              <div class="controls">
+                <input
+                  id="ambience-input"
+                  list="tracks-list"
+                  placeholder="Name or YouTube / Spotify link"
+                />
+              </div>
+              <div class="controls">
+                <button id="ambience-set">Set</button>
+                <button id="ambience-stop" class="danger">Stop</button>
+              </div>
 
-          <h3>Soundboard</h3>
-          <div id="sfx-board" class="board"></div>
-        </section>
+              <h3>Quick picks</h3>
+              <div id="ambience-board" class="board"></div>
+            </div>
+          </details>
 
-        <section class="panel">
-          <h2>Levels</h2>
-          <div class="slider">
-            <label for="vol-music">Music <span id="vol-music-value">70</span>%</label>
-            <input id="vol-music" type="range" min="0" max="100" value="70" />
-          </div>
-          <div class="slider">
-            <label for="vol-ambience">Ambience <span id="vol-ambience-value">50</span>%</label>
-            <input id="vol-ambience" type="range" min="0" max="100" value="50" />
-          </div>
-          <div class="slider">
-            <label for="vol-sfx">Effects <span id="vol-sfx-value">80</span>%</label>
-            <input id="vol-sfx" type="range" min="0" max="100" value="80" />
-          </div>
+          <details class="row" id="row-sfx">
+            <summary>
+              <span class="row-name">Effects</span>
+              <span class="row-summary" id="sfx-summary">None</span>
+            </summary>
 
-          <h3>Everything</h3>
-          <button id="stop-all" class="danger wide">Stop all layers</button>
-        </section>
+            <div class="row-body">
+              <div class="controls">
+                <button id="stop-sfx" class="danger">Silence all effects</button>
+              </div>
+              <h3>Soundboard</h3>
+              <div id="sfx-board" class="board"></div>
+            </div>
+          </details>
+        </div>
+
+        <!-- Right: levels and storage. -->
+        <aside class="side">
+          <section class="panel">
+            <h2>Levels</h2>
+            <div class="slider">
+              <label for="vol-music">Music <span id="vol-music-value">70</span>%</label>
+              <input id="vol-music" type="range" min="0" max="100" value="70" />
+            </div>
+            <div class="slider">
+              <label for="vol-ambience">Ambience <span id="vol-ambience-value">50</span>%</label>
+              <input id="vol-ambience" type="range" min="0" max="100" value="50" />
+            </div>
+            <div class="slider">
+              <label for="vol-sfx">Effects <span id="vol-sfx-value">80</span>%</label>
+              <input id="vol-sfx" type="range" min="0" max="100" value="80" />
+            </div>
+            <button id="stop-all" class="danger wide">Stop all layers</button>
+          </section>
+
+          <section class="panel">
+            <h2>Storage</h2>
+            <div id="storage" class="storage muted">Reading…</div>
+          </section>
+        </aside>
       </div>
 
       <p id="toast" class="toast hidden"></p>

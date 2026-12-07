@@ -1,10 +1,10 @@
 /**
  * Dragon Bot control panel.
  *
- * State is push-only: every change comes down the WebSocket as a full snapshot, and
+ * State is push-only: every change arrives down the WebSocket as a full snapshot and
  * the UI re-renders from it. Controls POST to the API and then say nothing — the
- * resulting snapshot is what updates the screen. That means two people with the page
- * open never disagree about what is playing.
+ * resulting snapshot is what updates the screen. Two people with the page open can
+ * therefore never disagree about what is playing.
  */
 
 const $ = (id) => document.getElementById(id);
@@ -16,7 +16,6 @@ const toastEl = $('toast');
 
 let socket = null;
 let reconnectDelay = 1000;
-let lastSnapshot = null;
 
 // --- helpers --------------------------------------------------------------
 
@@ -45,7 +44,7 @@ function toast(message, bad = false) {
   toastEl.classList.toggle('bad', bad);
   toastEl.classList.remove('hidden');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toastEl.classList.add('hidden'), 3500);
+  toastTimer = setTimeout(() => toastEl.classList.add('hidden'), 4000);
 }
 
 /** Wraps a control so a rejected request surfaces instead of failing silently. */
@@ -62,9 +61,9 @@ function guard(fn) {
 /**
  * Disables a button and shows progress while its action runs.
  *
- * Resolving a track can take ten seconds or more — a Spotify lookup, a YouTube
- * search, then a download. Without this the button looks inert, so it gets clicked
- * again, and each click used to spawn another yt-dlp.
+ * Resolving a track can take ten seconds or more. Without this the button looks
+ * inert, so it gets clicked again — which is how a stack of duplicate downloads
+ * once brought the bot down.
  */
 async function withPending(button, fn) {
   if (button.disabled) return;
@@ -78,6 +77,64 @@ async function withPending(button, fn) {
   } finally {
     button.textContent = original;
     button.disabled = false;
+  }
+}
+
+function formatBytes(bytes) {
+  if (!bytes || bytes < 1024) return `${bytes || 0} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value.toFixed(value >= 100 ? 0 : 1)} ${units[unit]}`;
+}
+
+function formatDuration(seconds) {
+  if (!seconds) return '';
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+}
+
+/**
+ * A bar rather than only a percentage: when a download stalls, a fill that stops
+ * moving is obvious, where a number just looks like a label.
+ */
+function progressBar(fraction) {
+  const wrap = document.createElement('div');
+  wrap.className = fraction === null ? 'progress indeterminate' : 'progress';
+  const fill = document.createElement('span');
+  if (fraction !== null) fill.style.width = `${Math.round(fraction * 100)}%`;
+  wrap.append(fill);
+  return wrap;
+}
+
+// --- collapsible row state ------------------------------------------------
+
+/**
+ * Remembered per browser so a DM's preferred layout survives a refresh. Wrapped
+ * because storage access throws outright in some privacy modes.
+ */
+const ROW_IDS = ['row-music', 'row-ambience', 'row-sfx'];
+
+function restoreRows() {
+  for (const id of ROW_IDS) {
+    const el = $(id);
+    try {
+      const saved = localStorage.getItem(`open:${id}`);
+      if (saved !== null) el.open = saved === '1';
+    } catch {
+      /* no persistence available; the markup default stands */
+    }
+    el.addEventListener('toggle', () => {
+      try {
+        localStorage.setItem(`open:${id}`, el.open ? '1' : '0');
+      } catch {
+        /* ignore */
+      }
+    });
   }
 }
 
@@ -128,8 +185,8 @@ function connectSocket() {
   socket.addEventListener('close', () => {
     socket = null;
     setStatus('reconnecting…', 'down');
-    // Back off so a server restart doesn't get hammered, capped so the page
-    // recovers promptly once it returns.
+    // Back off so a server restart is not hammered, capped so the page recovers
+    // promptly once it returns.
     setTimeout(connectSocket, reconnectDelay);
     reconnectDelay = Math.min(reconnectDelay * 2, 15000);
   });
@@ -139,78 +196,227 @@ function connectSocket() {
 
 // --- rendering ------------------------------------------------------------
 
-function render(snapshot) {
-  lastSnapshot = snapshot;
+function renderMusic(music) {
+  const current = music.current;
+  const el = $('music-current');
+  el.replaceChildren();
 
+  if (!current) {
+    el.classList.add('empty');
+    el.textContent = 'Nothing playing';
+    $('music-summary').textContent = 'Nothing playing';
+  } else {
+    el.classList.remove('empty');
+    el.append(document.createTextNode(current.title));
+
+    if (current.loop) {
+      const badge = document.createElement('span');
+      badge.className = 'badge';
+      badge.textContent = 'loop';
+      el.append(badge);
+    }
+    if (music.paused) {
+      const badge = document.createElement('span');
+      badge.className = 'badge';
+      badge.textContent = 'paused';
+      el.append(badge);
+    }
+
+    const bits = [current.artist, formatDuration(current.durationSeconds)].filter(Boolean);
+    if (bits.length > 0) {
+      const meta = document.createElement('span');
+      meta.className = 'meta';
+      meta.textContent = bits.join(' · ');
+      el.append(meta);
+    }
+
+    if (current.state === 'resolving') {
+      el.append(progressBar(current.progress));
+    } else if (current.state === 'failed') {
+      const meta = document.createElement('span');
+      meta.className = 'meta';
+      meta.textContent = current.error ?? 'Could not load this track.';
+      el.append(meta);
+    }
+
+    $('music-summary').textContent =
+      `${current.title}${music.paused ? ' (paused)' : ''}`;
+  }
+
+  // Transport reflects server state rather than local guesses.
+  $('pause').textContent = music.paused ? 'Resume' : 'Pause';
+  const repeatBox = $('repeat');
+  if (document.activeElement !== repeatBox) repeatBox.checked = music.repeat;
+
+  renderQueue(music.queue);
+}
+
+function renderQueue(items) {
+  const list = $('queue');
+  list.replaceChildren();
+  $('queue-count').textContent = items.length ? `(${items.length})` : '';
+
+  if (items.length === 0) {
+    const note = document.createElement('li');
+    note.className = 'empty-note';
+    note.textContent = 'Empty';
+    list.append(note);
+    return;
+  }
+
+  items.forEach((item, index) => {
+    const li = document.createElement('li');
+    if (item.state === 'failed') li.classList.add('failed');
+
+    const number = document.createElement('span');
+    number.className = 'index';
+    number.textContent = `${index + 1}.`;
+
+    const title = document.createElement('span');
+    title.className = 'title';
+    const bits = [item.artist, formatDuration(item.durationSeconds)].filter(Boolean);
+    title.textContent = item.title + (bits.length ? ` — ${bits.join(' · ')}` : '');
+    title.title = item.title;
+
+    if (item.state === 'resolving') {
+      const pct = item.progress === null ? '' : ` ${Math.round(item.progress * 100)}%`;
+      title.textContent += ` (loading${pct})`;
+    } else if (item.state === 'failed') {
+      title.textContent += ` — ${item.error ?? 'failed'}`;
+    }
+
+    const actions = document.createElement('span');
+    actions.className = 'item-actions';
+    // Actions address the entry by id, never by row position: the queue can advance
+    // between this render and the click, and an index would hit the wrong track.
+    actions.append(
+      iconButton('▲', 'Move up', index === 0, () =>
+        post('/api/queue/move', { id: item.id, index: index - 1 }),
+      ),
+      iconButton('▼', 'Move down', index === items.length - 1, () =>
+        post('/api/queue/move', { id: item.id, index: index + 1 }),
+      ),
+      iconButton('▶', 'Play now', false, () =>
+        post('/api/queue/playnow', { id: item.id }),
+      ),
+      iconButton('✕', 'Remove', false, () =>
+        post('/api/queue/remove', { id: item.id }),
+      ),
+    );
+
+    li.append(number, title, actions);
+    list.append(li);
+  });
+}
+
+function iconButton(glyph, label, disabled, action) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'tiny';
+  button.textContent = glyph;
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.disabled = disabled;
+  button.addEventListener('click', guard(() => action()));
+  return button;
+}
+
+function renderStorage(storage) {
+  const el = $('storage');
+  el.replaceChildren();
+
+  if (!storage) {
+    el.textContent = 'Reading…';
+    return;
+  }
+
+  const used = storage.totalBytes - storage.freeBytes;
+  const diskPct = storage.totalBytes ? (used / storage.totalBytes) * 100 : 0;
+
+  const diskBar = document.createElement('div');
+  diskBar.className = diskPct >= 90 ? 'bar warn' : 'bar';
+  const diskFill = document.createElement('span');
+  diskFill.style.width = `${Math.min(100, diskPct).toFixed(1)}%`;
+  diskBar.append(diskFill);
+
+  const list = document.createElement('dl');
+  const row = (label, value) => {
+    const dt = document.createElement('dt');
+    dt.textContent = label;
+    const dd = document.createElement('dd');
+    dd.className = 'figure';
+    dd.textContent = value;
+    list.append(dt, dd);
+  };
+
+  row('Free', formatBytes(storage.freeBytes));
+  row('Disk', formatBytes(storage.totalBytes));
+
+  el.append(diskBar, list);
+
+  if (storage.cacheCapBytes > 0) {
+    const cachePct = (storage.cacheUsedBytes / storage.cacheCapBytes) * 100;
+
+    const cacheBar = document.createElement('div');
+    cacheBar.className = cachePct >= 80 ? 'bar warn' : 'bar';
+    const cacheFill = document.createElement('span');
+    cacheFill.style.width = `${Math.min(100, cachePct).toFixed(1)}%`;
+    cacheBar.append(cacheFill);
+
+    const caption = document.createElement('dl');
+    const dt = document.createElement('dt');
+    dt.textContent = 'Downloads';
+    const dd = document.createElement('dd');
+    dd.className = 'figure';
+    dd.textContent = `${formatBytes(storage.cacheUsedBytes)} / ${formatBytes(storage.cacheCapBytes)}`;
+    caption.append(dt, dd);
+
+    el.append(cacheBar, caption);
+  } else {
+    const note = document.createElement('dl');
+    const dt = document.createElement('dt');
+    dt.textContent = 'Downloads';
+    const dd = document.createElement('dd');
+    dd.className = 'figure';
+    dd.textContent = formatBytes(storage.cacheUsedBytes);
+    note.append(dt, dd);
+    el.append(note);
+  }
+}
+
+function render(snapshot) {
   $('offline-banner').classList.toggle('hidden', snapshot.connected);
   if (snapshot.connected && snapshot.channel) {
     setStatus(`live · ${snapshot.channel}`, 'live');
   }
 
-  // Music
-  const current = snapshot.music.current;
-  const musicEl = $('music-current');
-  if (current) {
-    musicEl.classList.remove('empty');
-    musicEl.textContent = current.title;
-    if (current.loop) {
-      const badge = document.createElement('span');
-      badge.className = 'badge';
-      badge.textContent = 'loop';
-      musicEl.append(badge);
-    }
-  } else {
-    musicEl.classList.add('empty');
-    musicEl.textContent = 'Nothing playing';
-  }
-
-  const queueEl = $('queue');
-  queueEl.replaceChildren();
-  $('queue-count').textContent = snapshot.music.queue.length
-    ? `(${snapshot.music.queue.length})`
-    : '';
-
-  if (snapshot.music.queue.length === 0) {
-    const note = document.createElement('li');
-    note.className = 'empty-note';
-    note.textContent = 'Empty';
-    queueEl.append(note);
-  } else {
-    snapshot.music.queue.forEach((track, index) => {
-      const item = document.createElement('li');
-      const number = document.createElement('span');
-      number.className = 'index';
-      number.textContent = `${index + 1}.`;
-      const title = document.createElement('span');
-      title.textContent = track.title + (track.loop ? ' (loop)' : '');
-      item.append(number, title);
-      queueEl.append(item);
-    });
-  }
+  renderMusic(snapshot.music);
 
   // Ambience
   const ambienceEl = $('ambience-current');
   if (snapshot.ambience) {
     ambienceEl.classList.remove('empty');
     ambienceEl.textContent = snapshot.ambience.title;
+    $('ambience-summary').textContent = snapshot.ambience.title;
   } else {
     ambienceEl.classList.add('empty');
     ambienceEl.textContent = 'No ambience';
+    $('ambience-summary').textContent = 'None';
   }
 
   // Effects
-  $('sfx-active').textContent = snapshot.sfx.length
+  $('sfx-summary').textContent = snapshot.sfx.length
     ? `${snapshot.sfx.length} playing: ${snapshot.sfx.map((s) => s.title).join(', ')}`
-    : '';
+    : 'None';
 
   // Levels — don't fight a slider the user is currently dragging.
   for (const layer of ['music', 'ambience', 'sfx']) {
     const slider = $(`vol-${layer}`);
-    if (document.activeElement !== slider) {
-      slider.value = snapshot.volumes[layer];
-    }
+    if (document.activeElement !== slider) slider.value = snapshot.volumes[layer];
     $(`vol-${layer}-value`).textContent = snapshot.volumes[layer];
   }
+
+  renderStorage(snapshot.storage);
 }
 
 // --- library --------------------------------------------------------------
@@ -221,7 +427,6 @@ async function loadLibraries() {
     api('/api/library?category=sfx'),
   ]);
 
-  // Datalist powers autocomplete on both text inputs.
   const list = $('tracks-list');
   list.replaceChildren();
   for (const track of tracks) {
@@ -231,18 +436,14 @@ async function loadLibraries() {
     list.append(option);
   }
 
-  // Music and ambience share the same board contents on purpose: both draw from
+  // Music and ambience share the board contents on purpose: both draw from
   // tracks/, and the same long file is often useful as either.
   buildBoard($('music-board'), tracks, async (name) => {
-    // Honour the Loop checkbox, so it governs both ways of adding a track.
     const result = await post('/api/play', { name, loop: $('play-loop').checked });
-    // Music queues rather than replacing, so say which happened.
     toast(result.position === 0 ? 'Playing now.' : `Queued at ${result.position}.`);
   });
 
-  buildBoard($('ambience-board'), tracks, (name) =>
-    post('/api/ambience', { name }),
-  );
+  buildBoard($('ambience-board'), tracks, (name) => post('/api/ambience', { name }));
   buildBoard($('sfx-board'), effects, (name) => post('/api/sfx', { name }));
 }
 
@@ -268,6 +469,18 @@ function buildBoard(container, items, action) {
     );
     container.append(button);
   }
+}
+
+/** Reports a playlist import, or a single queued track. */
+function reportQueued(result) {
+  if (result.playlist) {
+    const capped = result.truncated ? ' (capped at 50)' : '';
+    toast(`Imported ${result.added} track(s) from ${result.label}${capped}.`);
+    // A playlist adds library entries once tracks resolve, so refresh the boards.
+    void loadLibraries().catch(() => {});
+    return;
+  }
+  toast(result.position === 0 ? 'Playing now.' : `Queued at ${result.position}.`);
 }
 
 // --- wiring ---------------------------------------------------------------
@@ -303,7 +516,7 @@ $('play').addEventListener(
       if (!name) return;
       const result = await post('/api/play', { name, loop: $('play-loop').checked });
       input.value = '';
-      toast(result.position === 0 ? 'Playing now.' : `Queued at ${result.position}.`);
+      reportQueued(result);
     }),
   ),
 );
@@ -323,9 +536,22 @@ $('ambience-set').addEventListener(
 
 $('ambience-stop').addEventListener('click', guard(() => post('/api/ambience', { stop: true })));
 $('skip').addEventListener('click', guard(() => post('/api/skip')));
-$('stop-music').addEventListener('click', guard(() => post('/api/stop', { layer: 'music' })));
 $('stop-sfx').addEventListener('click', guard(() => post('/api/stop', { layer: 'sfx' })));
 $('stop-all').addEventListener('click', guard(() => post('/api/stop', { layer: 'all' })));
+$('shuffle').addEventListener('click', guard(() => post('/api/queue/shuffle')));
+$('clear-queue').addEventListener('click', guard(() => post('/api/queue/clear')));
+
+// Reads the label rather than tracking state locally, so it can never disagree
+// with what the server last reported.
+$('pause').addEventListener(
+  'click',
+  guard(() => post('/api/pause', { paused: $('pause').textContent === 'Pause' })),
+);
+
+$('repeat').addEventListener(
+  'change',
+  guard(() => post('/api/queue/repeat', { repeat: $('repeat').checked })),
+);
 
 for (const layer of ['music', 'ambience', 'sfx']) {
   const slider = $(`vol-${layer}`);
@@ -342,7 +568,6 @@ for (const layer of ['music', 'ambience', 'sfx']) {
   );
 }
 
-// Enter submits the text inputs.
 $('play-input').addEventListener('keydown', (event) => {
   if (event.key === 'Enter') $('play').click();
 });
@@ -351,6 +576,8 @@ $('ambience-input').addEventListener('keydown', (event) => {
 });
 
 // --- boot -----------------------------------------------------------------
+
+restoreRows();
 
 (async () => {
   try {

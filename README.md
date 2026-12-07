@@ -136,8 +136,26 @@ Generate a secret with:
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
 
-Then open `http://localhost:8080`. It shows live now-playing state for all three
-layers, the music queue, volume sliders, and soundboards built from your library.
+Then open `http://localhost:8080`.
+
+**Layout.** Music, Ambience and Effects are collapsible rows down the left; each one
+shows what it is playing in its header even while closed, and opens to reveal its
+controls and quick picks. Levels and storage sit on the right. Open/closed state is
+remembered per browser.
+
+**Queue controls.** Each row carries move up/down, play-now and remove. Those act on
+the entry's id rather than its position, because the queue can advance between the
+page rendering a row and your click arriving — an index would hit whichever track had
+shifted into that slot.
+
+**Loading progress.** A track being fetched shows a progress bar and a percentage,
+both in the queue and in now-playing. A bar rather than just a number so a stalled
+download is obvious: the fill stops moving. A track that fails to resolve says why
+instead of vanishing.
+
+**Storage.** Free disk and the download cache against its cap, both with bars that
+turn red as they fill. The reading is cached and refreshed in the background, since
+measuring it walks every file in the library.
 
 **How auth works.** The password is compared server-side with a constant-time
 comparison; nothing derived from it reaches the browser. On success the server sets a

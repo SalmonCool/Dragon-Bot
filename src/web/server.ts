@@ -7,6 +7,7 @@ import type { LayerKind } from '../audio/layer.js';
 import { session } from '../audio/session.js';
 import { webPublicUrl } from '../config.js';
 import { buildSnapshot } from '../state/snapshot.js';
+import { refresh as refreshStorage } from '../state/storage-state.js';
 import { ResolveError } from '../sources/youtube.js';
 import {
   buildMusicEntry,
@@ -345,6 +346,11 @@ export function startWebServer(config: WebConfig): Server {
   });
 
   session.on('change', broadcast);
+
+  // Read storage once up front so the first snapshot a browser receives already
+  // carries it. Without this the panel shows "Reading..." until some unrelated
+  // state change happens to trigger a refresh.
+  void refreshStorage();
 
   server.listen(config.port, config.host, () => {
     const publicUrl = webPublicUrl();

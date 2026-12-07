@@ -1,5 +1,6 @@
 import { session } from '../audio/session.js';
 import type { EntryState, QueueEntry } from '../audio/queue.js';
+import { currentStorage, type StorageView } from './storage-state.js';
 
 /**
  * The serialisable view of what the bot is doing.
@@ -37,6 +38,8 @@ export interface Snapshot {
   ambience: { title: string } | null;
   sfx: { id: string; title: string }[];
   volumes: { music: number; ambience: number; sfx: number };
+  /** null until the first reading completes. */
+  storage: StorageView | null;
 }
 
 function view(entry: QueueEntry): QueueItemView {
@@ -74,5 +77,6 @@ export function buildSnapshot(): Snapshot {
       ambience: Math.round(gains.ambience * 100),
       sfx: Math.round(gains.sfx * 100),
     },
+    storage: currentStorage(),
   };
 }
