@@ -130,6 +130,24 @@ function mapYtDlpError(stderr: string, code: string | undefined): ResolveError {
     return new ResolveError('That video is unavailable, private, or removed.');
   }
 
+  /*
+   * "Requested format is not available" reads like a problem with the format
+   * selector, and it almost never is. Twice now it has meant something else
+   * entirely: once a missing JavaScript runtime, once a yt-dlp five months old.
+   * YouTube withholds every usable stream and yt-dlp reports the only thing it can
+   * see, which is that nothing matched.
+   */
+  if (/Requested format is not available/i.test(stderr)) {
+    const challenge = /n challenge|nsig|player API|EJS/i.test(stderr);
+    return new ResolveError(
+      'YouTube offered no usable audio for that video. Despite the wording this is ' +
+        'rarely about the format setting. In order of likelihood: yt-dlp is out of ' +
+        'date (`sudo yt-dlp -U`), the JavaScript runtime is missing or failing ' +
+        '(`deno --version`), or the video itself is age-restricted or region-locked.' +
+        (challenge ? ' The output mentions challenge solving, which points at the runtime.' : ''),
+    );
+  }
+
   return new ResolveError(
     `yt-dlp failed: ${stderr.split('\n').find(Boolean) ?? 'unknown error'}`,
   );

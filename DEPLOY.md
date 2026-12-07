@@ -402,10 +402,19 @@ Your sound library is untouched by deploys — it's state, not build output.
 
 ## Maintenance
 
-Update yt-dlp periodically; YouTube breaks it regularly:
+Update yt-dlp periodically; YouTube breaks it regularly. A version a few months old
+is the most common cause of downloads suddenly failing:
 
 ```bash
 sudo yt-dlp -U
+```
+
+No restart is needed — the bot spawns yt-dlp per request, so a new binary takes
+effect immediately. Do check the permissions survived the self-update, since the
+service runs as `deploy` and root being able to run it proves nothing:
+
+```bash
+ls -l /usr/local/bin/yt-dlp && su - deploy -c 'yt-dlp --version'
 ```
 
 ### Cache sizing
@@ -446,7 +455,7 @@ sudo journalctl --vacuum-size=200M
 | Bot online, no audio | Check `Connect` and `Speak` in that voice channel |
 | Bot-detection errors on download | Add cookies (step 8), or sideload the file with `scp` |
 | `n challenge solving failed` / `Only images are available` | No JS runtime — install Deno (step 2). Not a format problem |
-| `Requested format is not available` | Usually the same missing-runtime cause; check for the `n challenge` warning above it |
+| `Requested format is not available` | Rarely about formats. Try `sudo yt-dlp -U` first, then check `deno --version`, then suspect the video itself |
 | Deno installer: `unzip or 7z is required` | `sudo apt install -y unzip` first |
 | yt-dlp works in your shell, fails in the service | A binary is outside systemd's PATH — put it in `/usr/local/bin` |
 | Service restarts in a loop | Almost always a bad `.env` — the log names the missing variable |
