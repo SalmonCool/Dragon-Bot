@@ -120,7 +120,7 @@ function progressBar(fraction) {
  * Remembered per browser so a DM's preferred layout survives a refresh. Wrapped
  * because storage access throws outright in some privacy modes.
  */
-const ROW_IDS = ['row-music', 'row-ambience', 'row-sfx'];
+const ROW_IDS = ['row-music', 'row-ambience', 'row-sfx', 'row-access', 'row-logs'];
 
 function restoreRows() {
   for (const id of ROW_IDS) {
@@ -177,6 +177,7 @@ function showApp() {
   appView.classList.remove('hidden');
 
   $('row-access').classList.toggle('hidden', !me.admin);
+  $('row-logs').classList.toggle('hidden', !me.admin);
 
   connectSocket();
   void loadLibraries();
@@ -794,6 +795,72 @@ function personButton(label, danger, action, disabled = false) {
   return button;
 }
 
+// --- logs (admins only) ---------------------------------------------------
+
+/**
+ * Pulled on demand rather than streamed.
+ *
+ * Logs are large, only interesting when something has gone wrong, and only admins
+ * may see them — pushing every line to every viewer over the WebSocket would be
+ * the wrong trade entirely.
+ */
+let logsTimer;
+
+async function loadLogs() {
+  if (!me.admin) return;
+
+  const output = $('logs-output');
+  const system = $('logs-system').checked;
+
+  try {
+    const data = await api(`/api/admin/logs?source=${system ? 'system' : 'app'}&limit=300`);
+    output.replaceChildren();
+
+    if (data.lines.length === 0) {
+      const note = document.createElement('div');
+      note.className = 'empty-note';
+      note.textContent = 'Nothing logged yet.';
+      output.append(note);
+    } else {
+      for (const line of data.lines) {
+        const row = document.createElement('div');
+        row.className = `line ${line.level}`;
+        const time = new Date(line.at);
+        const stamp = Number.isNaN(time.getTime())
+          ? line.at
+          : time.toLocaleTimeString();
+        row.textContent = `${stamp}  ${line.text}`;
+        output.append(row);
+      }
+      // Newest is at the bottom, which is where the eye should land.
+      output.scrollTop = output.scrollHeight;
+    }
+
+    const errors = data.lines.filter((line) => line.level === 'error').length;
+    $('logs-summary').textContent = errors
+      ? `${data.lines.length} lines, ${errors} error(s)`
+      : `${data.lines.length} lines`;
+  } catch (error) {
+    output.replaceChildren();
+    const note = document.createElement('div');
+    note.className = 'empty-note';
+    // The journal is genuinely absent on some hosts, so this is information
+    // rather than a failure.
+    note.textContent = error.message;
+    output.append(note);
+    $('logs-summary').textContent = 'unavailable';
+  }
+}
+
+function syncLogPolling() {
+  clearInterval(logsTimer);
+  // Only poll when the row is open, auto-refresh is on, and we may read logs at
+  // all — otherwise this is a request every few seconds for nobody's benefit.
+  if (me.admin && $('row-logs').open && $('logs-auto').checked) {
+    logsTimer = setInterval(() => void loadLogs(), 5000);
+  }
+}
+
 // --- wiring ---------------------------------------------------------------
 
 $('login-form').addEventListener('submit', async (event) => {
@@ -885,6 +952,15 @@ for (const board of ['music', 'ambience', 'sfx']) {
 }
 
 $('clear-problems').addEventListener('click', guard(() => post('/api/problems/clear')));
+
+$('logs-refresh').addEventListener('click', guard(() => withPending($('logs-refresh'), loadLogs)));
+$('logs-system').addEventListener('change', guard(loadLogs));
+$('logs-auto').addEventListener('change', syncLogPolling);
+// Loading on open means the row costs nothing until someone looks at it.
+$('row-logs').addEventListener('toggle', () => {
+  if ($('row-logs').open) void loadLogs();
+  syncLogPolling();
+});
 
 $('people-search').addEventListener('input', onSearchInput);
 

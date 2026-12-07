@@ -35,6 +35,7 @@ import {
   type OAuthSettings,
 } from './oauth.js';
 import { DirectoryError, searchGuildMembers } from './directory.js';
+import { LogsUnavailable, recentLogs, systemLogs } from './logs.js';
 import {
   createSession,
   destroySession,
@@ -295,6 +296,26 @@ export function startWebServer(config: WebConfig): Server {
     }
     return id;
   };
+
+  app.get('/api/admin/logs', requireAuth, requireAdmin, async (request, response) => {
+    const limit = Number(request.query.limit ?? 200);
+    const safeLimit = Number.isFinite(limit) ? limit : 200;
+
+    // The journal is opt-in: it needs a subprocess, so the cheap in-process buffer
+    // is what loads by default.
+    if (request.query.source === 'system') {
+      try {
+        response.json({ source: 'system', lines: await systemLogs(safeLimit) });
+      } catch (error) {
+        response.status(error instanceof LogsUnavailable ? 503 : 500).json({
+          error: error instanceof LogsUnavailable ? error.message : 'Could not read logs.',
+        });
+      }
+      return;
+    }
+
+    response.json({ source: 'app', lines: recentLogs(safeLimit) });
+  });
 
   app.get('/api/admin/search', requireAuth, requireAdmin, async (request, response) => {
     const query = typeof request.query.q === 'string' ? request.query.q : '';

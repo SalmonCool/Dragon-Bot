@@ -5,7 +5,13 @@ import 'dotenv/config';
 import { startBot } from './bot/client.js';
 import { installResolver } from './sources/resolver.js';
 import { webSettings } from './config.js';
+import { installLogCapture } from './web/logs.js';
 import { startWebServer } from './web/server.js';
+
+// Imports are hoisted, so this cannot run before the other module bodies evaluate.
+// It does not need to: every log line in this project comes from a function call,
+// and none of those happen until below. All startup output is therefore captured.
+installLogCapture();
 
 // Queue entries are resolved lazily, and the session is handed the resolver rather
 // than importing it — see the note on EntryResolver in audio/session.ts.

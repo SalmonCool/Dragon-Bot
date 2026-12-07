@@ -159,6 +159,21 @@ both in the queue and in now-playing. A bar rather than just a number so a stall
 download is obvious: the fill stops moving. A track that fails to resolve says why
 instead of vanishing.
 
+**Problems.** A panel that appears only when something has failed, listing recent
+errors with the track name, the reason and a time, each dismissable. This exists
+because a track that fails to resolve is dropped as the queue advances past it — so
+without it, the only trace of a broken link was a journal line.
+
+**Logs** (admins only). A collapsible row showing recent output, with an optional
+auto-refresh. Two sources: the in-process buffer, which works on any host and needs
+no privileges, and the systemd journal, which survives restarts but only exists on a
+systemd host and reports clearly when it does not.
+
+**Queueing works without the bot being in a voice channel.** Tracks wait in the queue
+and still download, so a session can be loaded up in advance; playback starts on
+`/summon`. Ambience and effects still need voice, since they play immediately rather
+than queueing.
+
 **Storage.** Free disk and the download cache against its cap, both with bars that
 turn red as they fill. The reading is cached and refreshed in the background, since
 measuring it walks every file in the library.

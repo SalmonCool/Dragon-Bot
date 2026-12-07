@@ -206,6 +206,29 @@
               <ul id="people-list" class="people"></ul>
             </div>
           </details>
+
+          <!-- Admins only. -->
+          <details class="row hidden" id="row-logs">
+            <summary>
+              <span class="row-name">Logs</span>
+              <span class="row-summary" id="logs-summary">&mdash;</span>
+            </summary>
+
+            <div class="row-body">
+              <div class="controls">
+                <button id="logs-refresh" class="small">Refresh</button>
+                <label class="checkbox small">
+                  <input id="logs-system" type="checkbox" />
+                  System journal
+                </label>
+                <label class="checkbox small">
+                  <input id="logs-auto" type="checkbox" />
+                  Auto-refresh
+                </label>
+              </div>
+              <div id="logs-output" class="logs"></div>
+            </div>
+          </details>
         </div>
 
         <!-- Right: levels and storage. -->

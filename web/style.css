@@ -634,6 +634,36 @@ button.wide {
   text-align: right;
 }
 
+/* --- logs --- */
+
+.logs {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  background: #000;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 10px 12px;
+  max-height: 420px;
+  overflow: auto;
+  /* Long lines stay on one line and scroll, which keeps timestamps aligned and
+     makes a wall of output scannable. */
+  white-space: pre;
+}
+.logs .line {
+  color: var(--muted);
+}
+.logs .line.warn {
+  color: #e0a04d;
+}
+.logs .line.error {
+  color: var(--danger);
+}
+.logs .empty-note {
+  color: var(--muted);
+  font-style: italic;
+}
+
 /* --- problems --- */
 
 .problems {
