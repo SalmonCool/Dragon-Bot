@@ -33,8 +33,25 @@ async function api(path, options = {}) {
     throw new Error('Not authenticated.');
   }
 
+  // A non-JSON body means the response did not come from our API — most often an
+  // express or proxy error page.
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || 'Request failed.');
+
+  if (!response.ok) {
+    if (data.error) throw new Error(data.error);
+
+    // A 404 on an API path nearly always means the running server predates this
+    // page. The frontend is static, so `git pull` updates it instantly while the
+    // server still needs a build and restart — the two drift apart easily.
+    if (response.status === 404) {
+      throw new Error(
+        `${path} does not exist on the server (404). It probably needs ` +
+          '`npm run build` and a restart.',
+      );
+    }
+    throw new Error(`Request failed (HTTP ${response.status}).`);
+  }
+
   return data;
 }
 
