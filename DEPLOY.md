@@ -398,6 +398,21 @@ cd /opt/dragon-bot && node dist/scripts/register-commands.js
 
 Your sound library is untouched by deploys — it's state, not build output.
 
+**Always build and restart, even for what looks like a UI-only change.** `web/` is
+served statically, so `git pull` updates the page immediately while the running
+server keeps its old routes. The new page then calls endpoints that do not exist and
+reports 404s, which looks like a broken feature rather than a half-finished deploy.
+
+To check whether the running server has a route:
+
+```bash
+curl -s -o /dev/null -w "%{http_code}
+" https://<your-host>/api/admin/logs
+```
+
+`401` means the route exists and is asking for auth, which is correct. `404` means
+the server is stale.
+
 ---
 
 ## Maintenance
