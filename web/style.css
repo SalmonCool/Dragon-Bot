@@ -545,7 +545,13 @@ button.wide {
   max-height: 380px;
   overflow-y: auto;
 }
-.board button {
+/* A tile is a wrapper, not a button: the delete control is a second button, and
+   nesting interactive elements is invalid. */
+.tile {
+  position: relative;
+}
+.tile-play {
+  width: 100%;
   text-align: left;
   font-size: 13px;
   line-height: 1.35;
@@ -562,16 +568,40 @@ button.wide {
   white-space: normal;
   overflow: hidden;
 }
+.tile-play:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+/* Reserved space in the tile's padding, so a long title never runs under it. */
+.tile:has(.tile-remove) .tile-play {
+  padding-right: 30px;
+}
+.tile-remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  padding: 0;
+  width: 18px;
+  height: 18px;
+  line-height: 1;
+  font-size: 11px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--muted);
+  border-radius: 4px;
+}
+.tile-remove:hover {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
 
 /* Narrower than a normal input: these sit above a board, not in a form row. */
 .filter {
   font-size: 13px;
   padding: 7px 10px;
-}
-.board button:hover:not(:disabled) {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: #fff;
 }
 .board .empty-note {
   color: var(--muted);

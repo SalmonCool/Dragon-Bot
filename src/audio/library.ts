@@ -1,6 +1,6 @@
 import { readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { findByName } from './manifest.js';
+import { findByName, removeEntries } from './manifest.js';
 import { categoryDir, SOUNDS_DIR, type Category } from './paths.js';
 
 /**
@@ -95,4 +95,37 @@ export async function suggestSounds(category: Category, query: string): Promise<
 export async function categorySize(category: Category): Promise<number> {
   const sounds = await listSounds(category);
   return sounds.reduce((total, sound) => total + sound.bytes, 0);
+}
+
+export interface DeletedSound {
+  name: string;
+  title: string;
+  bytes: number;
+}
+
+/**
+ * Deletes one sound from disk, and its manifest entry if it was a download.
+ *
+ * The name is resolved through the library index rather than joined into a path.
+ * That matters: the value comes from a browser, and building a path from it would
+ * invite traversal. findSound only ever returns files it actually scanned under the
+ * category directory, so an unknown or crafted name simply has no match.
+ */
+export async function deleteSound(
+  category: Category,
+  name: string,
+): Promise<DeletedSound | undefined> {
+  const sound = await findSound(category, name);
+  if (!sound) return undefined;
+
+  const { unlink } = await import('node:fs/promises');
+  await unlink(sound.path).catch((error: NodeJS.ErrnoException) => {
+    // Already gone is the outcome we wanted anyway.
+    if (error.code !== 'ENOENT') throw error;
+  });
+
+  const tracked = await findByName(sound.name);
+  if (tracked) await removeEntries([tracked.id]);
+
+  return { name: sound.name, title: sound.title, bytes: sound.bytes };
 }

@@ -525,13 +525,18 @@ async function loadLibraries() {
 
   // Music and ambience share the board contents on purpose: both draw from
   // tracks/, and the same long file is often useful as either.
-  buildBoard($('music-board'), tracks, async (name) => {
-    const result = await post('/api/play', { name, loop: $('play-loop').checked });
-    toast(result.position === 0 ? 'Playing now.' : `Queued at ${result.position}.`);
-  });
+  buildBoard(
+    $('music-board'),
+    tracks,
+    async (name) => {
+      const result = await post('/api/play', { name, loop: $('play-loop').checked });
+      toast(result.position === 0 ? 'Playing now.' : `Queued at ${result.position}.`);
+    },
+    'tracks',
+  );
 
-  buildBoard($('ambience-board'), tracks, (name) => post('/api/ambience', { name }));
-  buildBoard($('sfx-board'), effects, (name) => post('/api/sfx', { name }));
+  buildBoard($('ambience-board'), tracks, (name) => post('/api/ambience', { name }), 'tracks');
+  buildBoard($('sfx-board'), effects, (name) => post('/api/sfx', { name }), 'sfx');
 }
 
 /**
@@ -543,8 +548,8 @@ async function loadLibraries() {
  */
 const boards = new Map();
 
-function buildBoard(container, items, action) {
-  boards.set(container.id, { container, items, action });
+function buildBoard(container, items, action, category) {
+  boards.set(container.id, { container, items, action, category });
   renderBoard(container.id);
 }
 
@@ -552,7 +557,7 @@ function renderBoard(containerId) {
   const board = boards.get(containerId);
   if (!board) return;
 
-  const { container, items, action } = board;
+  const { container, items, action, category } = board;
   const filterInput = $(containerId.replace('-board', '-filter'));
   const needle = (filterInput?.value ?? '').trim().toLowerCase();
 
@@ -579,17 +584,57 @@ function renderBoard(containerId) {
   }
 
   for (const item of shown) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.textContent = item.title;
+    const tile = document.createElement('div');
+    tile.className = 'tile';
+
+    const play = document.createElement('button');
+    play.type = 'button';
+    play.className = 'tile-play';
+    play.textContent = item.title;
     // The clamp hides the rest of a long title, so the tooltip carries it in full.
-    button.title = item.title;
-    button.addEventListener(
+    play.title = item.title;
+    play.addEventListener(
       'click',
-      guard(() => withPending(button, () => action(item.name))),
+      guard(() => withPending(play, () => action(item.name))),
     );
-    container.append(button);
+    tile.append(play);
+
+    // Admins only: playing a sound and deleting someone's library are different
+    // orders of consequence.
+    if (me.admin) tile.append(deleteButton(item, category));
+
+    container.append(tile);
   }
+}
+
+function deleteButton(item, category) {
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'tile-remove';
+  remove.textContent = '✕';
+  remove.title = `Delete "${item.title}" from storage`;
+  remove.setAttribute('aria-label', `Delete ${item.title} from storage`);
+
+  remove.addEventListener(
+    'click',
+    guard(async () => {
+      // A native prompt on purpose: this unlinks a file and cannot be undone, and
+      // these tiles sit in a dense grid where a misclick is easy.
+      const confirmed = window.confirm(
+        `Delete "${item.title}" from storage?
+
+` +
+          'The file is removed permanently. This cannot be undone.',
+      );
+      if (!confirmed) return;
+
+      const result = await post('/api/library/delete', { category, name: item.name });
+      toast(`Deleted ${result.title} — ${formatBytes(result.bytes)} freed.`);
+      await loadLibraries();
+    }),
+  );
+
+  return remove;
 }
 
 /** Reports a playlist import, or a single queued track. */

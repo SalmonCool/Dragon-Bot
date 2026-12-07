@@ -143,6 +143,12 @@ shows what it is playing in its header even while closed, and opens to reveal it
 controls and quick picks. Levels and storage sit on the right. Open/closed state is
 remembered per browser.
 
+**Deleting from quick picks.** Admins get a small ✕ on each tile that removes the
+file from disk, with a confirmation first — it is irreversible. It refuses while the
+track is playing, since an ffmpeg process is mid-read of the file. The name is
+resolved through the library index rather than joined into a path, so a crafted name
+simply has no match.
+
 **Quick picks.** Each board has a filter box above it, matching on both the display
 title and the underlying filename — a downloaded track's filename often carries words
 its title does not. Filtering is local, so it responds on every keystroke without

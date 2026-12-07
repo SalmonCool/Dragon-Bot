@@ -2,8 +2,9 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { createServer, type Server } from 'node:http';
 import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { listSounds } from '../audio/library.js';
+import { deleteSound, findSound, listSounds } from '../audio/library.js';
 import type { LayerKind } from '../audio/layer.js';
+import type { Category } from '../audio/paths.js';
 import { session } from '../audio/session.js';
 import { webPublicUrl } from '../config.js';
 import { buildSnapshot } from '../state/snapshot.js';
@@ -465,6 +466,42 @@ export function startWebServer(config: WebConfig): Server {
 
   // No voice guard: queueing is useful before the bot is summoned, and it is how
   // you get tracks onto disk ahead of a session. Playback starts on /summon.
+  /**
+   * Deletes a sound from disk. Admin-only and irreversible.
+   *
+   * Gated above ordinary access on purpose: anyone allowed in can play audio, but
+   * removing somebody's curated library is a different order of consequence.
+   */
+  app.post('/api/library/delete', requireAuth, requireAdmin, async (request, response) => {
+    const body = request.body as { category?: unknown; name?: unknown };
+    const category: Category = body.category === 'sfx' ? 'sfx' : 'tracks';
+
+    if (typeof body.name !== 'string' || body.name.length === 0) {
+      response.status(400).json({ error: 'Missing sound name.' });
+      return;
+    }
+
+    // Refusing while it is playing avoids deleting a file an ffmpeg process is
+    // mid-read of — the same reason cache eviction skips active files.
+    const sound = await findSound(category, body.name);
+    if (sound && session.activeFilePaths.has(sound.path)) {
+      response.status(409).json({
+        error: 'That track is playing right now. Stop it first.',
+      });
+      return;
+    }
+
+    const deleted = await deleteSound(category, body.name);
+    if (!deleted) {
+      response.status(404).json({ error: 'No such sound.' });
+      return;
+    }
+
+    // The reading is now stale by exactly the size of what was removed.
+    void refreshStorage();
+    response.json({ ok: true, title: deleted.title, bytes: deleted.bytes });
+  });
+
   app.post('/api/play', requireAuth, async (request, response) => {
     const body = request.body as { name?: string; loop?: boolean };
     if (!body.name) {
