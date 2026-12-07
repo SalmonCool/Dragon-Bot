@@ -163,3 +163,32 @@ export async function remainingAdmins(excluding: string): Promise<number> {
   ).length;
   return fileAdmins + bootstrapAdmins().filter((id) => id !== excluding).length;
 }
+
+/**
+ * Adds someone directly, skipping the request step.
+ *
+ * Idempotent: an existing record is flipped to allowed rather than duplicated, so
+ * adding a person who had previously been revoked simply restores them.
+ */
+export async function addAllowed(
+  id: string,
+  username: string,
+  addedBy: string,
+): Promise<PanelUser> {
+  const data = await load();
+  const now = new Date().toISOString();
+  let user = data.users.find((candidate) => candidate.id === id);
+
+  if (!user) {
+    user = { id, username, status: 'allowed', admin: false, requestedAt: now };
+    data.users.push(user);
+  } else {
+    user.username = username;
+    user.status = 'allowed';
+  }
+
+  user.decidedAt = now;
+  user.decidedBy = addedBy;
+  await persist();
+  return user;
+}

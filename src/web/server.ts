@@ -34,6 +34,7 @@ import {
   OAuthError,
   type OAuthSettings,
 } from './oauth.js';
+import { DirectoryError, searchGuildMembers } from './directory.js';
 import {
   createSession,
   destroySession,
@@ -45,6 +46,7 @@ import {
   isAdmin,
   isAllowed,
   isBootstrapAdmin,
+  addAllowed,
   listUsers,
   recordLogin,
   remainingAdmins,
@@ -293,6 +295,51 @@ export function startWebServer(config: WebConfig): Server {
     }
     return id;
   };
+
+  app.get('/api/admin/search', requireAuth, requireAdmin, async (request, response) => {
+    const query = typeof request.query.q === 'string' ? request.query.q : '';
+    if (query.trim().length < 2) {
+      // Below two characters the search returns most of the guild, which is noise
+      // rather than a result.
+      response.json({ matches: [] });
+      return;
+    }
+
+    try {
+      const matches = await searchGuildMembers(query);
+      const known = await listUsers();
+
+      response.json({
+        matches: matches.map((match) => ({
+          ...match,
+          // Lets the picker show "already has access" instead of offering a
+          // button that would be a no-op.
+          status: known.find((user) => user.id === match.id)?.status ?? null,
+        })),
+      });
+    } catch (error) {
+      response
+        .status(error instanceof DirectoryError ? 502 : 500)
+        .json({ error: error instanceof DirectoryError ? error.message : 'Search failed.' });
+    }
+  });
+
+  app.post('/api/admin/add', requireAuth, requireAdmin, async (request, response) => {
+    const body = request.body as { id?: unknown; username?: unknown };
+    if (typeof body.id !== 'string' || body.id.length === 0) {
+      response.status(400).json({ error: 'Missing user id.' });
+      return;
+    }
+
+    // The name is only a label; it is refreshed from Discord on their first login.
+    const username =
+      typeof body.username === 'string' && body.username.length > 0
+        ? body.username
+        : body.id;
+
+    const user = await addAllowed(body.id, username, callerOf(request).id);
+    response.json({ ok: true, username: user.username });
+  });
 
   app.post('/api/admin/approve', requireAuth, requireAdmin, async (request, response) => {
     const id = await targetOf(request, response);

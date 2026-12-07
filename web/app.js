@@ -587,6 +587,91 @@ async function loadAccess() {
   });
 }
 
+/**
+ * Member search, debounced.
+ *
+ * Discord rate-limits this endpoint, and a keystroke-per-request would hit that in
+ * the time it takes to type a name. The trailing edge is what gets sent.
+ */
+let searchTimer;
+let searchSequence = 0;
+
+function onSearchInput() {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => void runSearch(), 300);
+}
+
+async function runSearch() {
+  const query = $('people-search').value.trim();
+  const container = $('search-results');
+
+  if (query.length < 2) {
+    container.replaceChildren();
+    return;
+  }
+
+  // Responses can arrive out of order; only the newest query may paint.
+  const sequence = ++searchSequence;
+
+  try {
+    const { matches } = await api(`/api/admin/search?q=${encodeURIComponent(query)}`);
+    if (sequence !== searchSequence) return;
+    renderSearchResults(matches);
+  } catch (error) {
+    if (sequence !== searchSequence) return;
+    container.replaceChildren();
+    toast(error.message, true);
+  }
+}
+
+function renderSearchResults(matches) {
+  const container = $('search-results');
+  container.replaceChildren();
+
+  if (matches.length === 0) {
+    const note = document.createElement('li');
+    note.className = 'empty-note';
+    note.textContent = 'Nobody in the server matches that.';
+    container.append(note);
+    return;
+  }
+
+  for (const match of matches) {
+    const li = document.createElement('li');
+
+    const who = document.createElement('span');
+    who.className = 'who';
+    who.textContent = match.displayName;
+    const detail = document.createElement('small');
+    detail.textContent =
+      match.displayName === match.username ? match.id : `${match.username} · ${match.id}`;
+    who.append(detail);
+
+    const actions = document.createElement('span');
+    actions.className = 'person-actions';
+
+    if (match.status === 'allowed') {
+      const note = document.createElement('small');
+      note.className = 'muted';
+      note.textContent = 'has access';
+      actions.append(note);
+    } else {
+      actions.append(
+        personButton(match.status === 'pending' ? 'Approve' : 'Add', false, async () => {
+          await post('/api/admin/add', { id: match.id, username: match.displayName });
+          toast(`${match.displayName} can now use the panel.`);
+          $('people-search').value = '';
+          container.replaceChildren();
+          await loadAccess();
+        }),
+      );
+    }
+
+    li.append(who, actions);
+    container.append(li);
+  }
+}
+
 function renderPeople(container, users, emptyText, actionsFor) {
   container.replaceChildren();
 
@@ -717,6 +802,8 @@ for (const layer of ['music', 'ambience', 'sfx']) {
     guard(() => post('/api/volume', { layer, level: Number(slider.value) })),
   );
 }
+
+$('people-search').addEventListener('input', onSearchInput);
 
 $('play-input').addEventListener('keydown', (event) => {
   if (event.key === 'Enter') $('play').click();

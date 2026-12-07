@@ -170,10 +170,18 @@ explicit allowlist you manage in the panel. Setup:
 Only the `identify` scope is requested. Access does not depend on guild membership or
 roles, so there is no reason to ask for them.
 
-**An unapproved signer-in is pending, not rejected.** They get a "waiting for
-approval" page and you approve them by name in the **Access** row, which is visible
-only to admins. Approval works on the session they already have — no second login.
-Without this, granting access would mean collecting 18-digit Discord ids by hand.
+**You can add people directly.** The Access row has a search box that queries your
+Discord server's members by name, so you pick the person and click Add — no Discord
+ids to collect. They have access before they ever visit. Adding someone who was
+previously revoked restores them rather than creating a duplicate.
+
+That search uses the bot's token against Discord's REST member-search endpoint, which
+needs no privileged intent: intents gate gateway events, not REST calls.
+
+**An unapproved signer-in is pending, not rejected.** If someone turns up before you
+have added them, they get a "waiting for approval" page and appear under pending
+requests for you to approve by name. Approval works on the session they already have
+— no second login.
 
 **The allowlist is re-checked on every request**, so revoking someone takes effect on
 their next click rather than whenever their cookie expires. Their open sessions are
