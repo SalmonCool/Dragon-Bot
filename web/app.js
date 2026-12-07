@@ -10,6 +10,7 @@
 const $ = (id) => document.getElementById(id);
 
 const loginView = $('login');
+const pendingView = $('pending');
 const appView = $('app');
 const statusEl = $('status');
 const toastEl = $('toast');
@@ -140,17 +141,37 @@ function restoreRows() {
 
 // --- views ----------------------------------------------------------------
 
-function showLogin() {
-  loginView.classList.remove('hidden');
-  appView.classList.add('hidden');
+function closeSocket() {
   if (socket) {
     socket.close();
     socket = null;
   }
 }
 
+/** `methods` comes from /api/session, so the page offers only what is configured. */
+function showLogin(methods) {
+  loginView.classList.remove('hidden');
+  pendingView.classList.add('hidden');
+  appView.classList.add('hidden');
+  closeSocket();
+
+  if (methods) {
+    $('login-discord').classList.toggle('hidden', !methods.discord);
+    $('login-form').classList.toggle('hidden', !methods.password);
+  }
+}
+
+function showPending(name) {
+  loginView.classList.add('hidden');
+  pendingView.classList.remove('hidden');
+  appView.classList.add('hidden');
+  closeSocket();
+  if (name) $('pending-name').textContent = name;
+}
+
 function showApp() {
   loginView.classList.add('hidden');
+  pendingView.classList.add('hidden');
   appView.classList.remove('hidden');
   connectSocket();
   void loadLibraries();
@@ -579,12 +600,23 @@ $('ambience-input').addEventListener('keydown', (event) => {
 
 restoreRows();
 
+$('pending-logout').addEventListener(
+  'click',
+  guard(async () => {
+    await post('/api/logout');
+    window.location.reload();
+  }),
+);
+
 (async () => {
   try {
-    const { authenticated } = await api('/api/session');
-    if (authenticated) showApp();
-    else showLogin();
+    const session = await api('/api/session');
+    if (session.authenticated) showApp();
+    else if (session.pending) showPending(session.user?.username);
+    else showLogin(session.methods);
   } catch {
+    // /api/session is unauthenticated, so a failure here means the server is
+    // unreachable rather than the visitor being logged out.
     showLogin();
   }
 })();

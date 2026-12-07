@@ -1,22 +1,23 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 
 /**
- * Single shared password, for a handful of trusted people.
+ * Cookie handling, password checking and login rate limiting.
  *
- * The password is only ever compared on the server. Nothing derived from it reaches
- * the browser except an opaque signed cookie — anything the client could verify, a
- * visitor could read.
+ * The cookie carries an opaque session id, not claims — identity and expiry live in
+ * the session store, so access can be revoked. It is still signed: a tampered value
+ * is then rejected outright instead of reaching the store, and WEB_SECRET keeps a
+ * job.
  */
 
 const COOKIE_NAME = 'dragon_session';
 
-/** How long a login lasts. A D&D session is long; a week avoids re-logins mid-game. */
-const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-
 /** Brute-force protection: attempts per IP within the window. */
 const MAX_ATTEMPTS = 8;
 const ATTEMPT_WINDOW_MS = 10 * 60 * 1000;
+
+/** Mirrors the session store's TTL, so the cookie and the record expire together. */
+const COOKIE_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
 
 const attempts = new Map<string, { count: number; resetAt: number }>();
 
@@ -44,30 +45,30 @@ function sign(payload: string, secret: string): string {
   return createHmac('sha256', secret).update(payload).digest('base64url');
 }
 
-/** Cookie value is `<expiresAt>.<nonce>.<hmac>` — stateless, no server store. */
-export function issueToken(secret: string): string {
-  const expiresAt = Date.now() + SESSION_TTL_MS;
-  const nonce = randomBytes(9).toString('base64url');
-  const payload = `${expiresAt}.${nonce}`;
-  return `${payload}.${sign(payload, secret)}`;
+/** Cookie value is `<sessionId>.<hmac>`. */
+export function signSessionId(sessionId: string, secret: string): string {
+  return `${sessionId}.${sign(sessionId, secret)}`;
 }
 
-export function verifyToken(token: string | undefined, secret: string): boolean {
-  if (!token) return false;
+/** Returns the session id only if the signature holds. */
+export function readSessionId(
+  request: IncomingMessage,
+  secret: string,
+): string | undefined {
+  const raw = readCookie(request);
+  if (!raw) return undefined;
 
-  const parts = token.split('.');
-  if (parts.length !== 3) return false;
+  const separator = raw.lastIndexOf('.');
+  if (separator <= 0) return undefined;
 
-  const [expiresAt, nonce, signature] = parts as [string, string, string];
-  const payload = `${expiresAt}.${nonce}`;
+  const id = raw.slice(0, separator);
+  const signature = raw.slice(separator + 1);
 
-  if (!safeEqual(signature, sign(payload, secret))) return false;
-
-  const expiry = Number(expiresAt);
-  return Number.isFinite(expiry) && expiry > Date.now();
+  return safeEqual(signature, sign(id, secret)) ? id : undefined;
 }
 
 export function checkPassword(supplied: string, config: AuthConfig): boolean {
+  if (config.password.length === 0) return false;
   return safeEqual(supplied, config.password);
 }
 
@@ -89,14 +90,16 @@ export function clearAttempts(ip: string): void {
   attempts.delete(ip);
 }
 
-export function cookieHeader(token: string, secure: boolean): string {
+export function cookieHeader(value: string, secure: boolean): string {
   const flags = [
-    `${COOKIE_NAME}=${token}`,
+    `${COOKIE_NAME}=${value}`,
     'Path=/',
     'HttpOnly',
+    // Lax rather than Strict: the OAuth callback is a cross-site navigation back
+    // from Discord, and Strict would withhold the cookie on that first request.
     'SameSite=Lax',
-    `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
-    // Only set Secure behind HTTPS; on plain-HTTP LAN testing it would be dropped.
+    `Max-Age=${COOKIE_MAX_AGE_SECONDS}`,
+    // Only set Secure behind HTTPS; on plain-HTTP testing it would be dropped.
     ...(secure ? ['Secure'] : []),
   ];
   return flags.join('; ');
@@ -107,7 +110,7 @@ export function clearCookieHeader(): string {
 }
 
 /** Minimal cookie parser — avoids a dependency for one header. */
-export function readToken(request: IncomingMessage): string | undefined {
+function readCookie(request: IncomingMessage): string | undefined {
   const header = request.headers.cookie;
   if (!header) return undefined;
 

@@ -50,23 +50,39 @@ export function webPublicUrl(): string | undefined {
   return url.replace(/\/+$/, '');
 }
 
+export interface OAuthSettings {
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+}
+
 export interface WebSettings {
   port: number;
   host: string;
+  /** Empty when only Discord sign-in is configured. */
   password: string;
   secret: string;
   secure: boolean;
+  /** Present once DISCORD_CLIENT_SECRET is set. */
+  oauth?: OAuthSettings;
+  /** Whether the shared password is still accepted. */
+  allowPassword: boolean;
 }
 
 /**
- * The web UI is opt-in: without WEB_PASSWORD the server never starts.
+ * The web UI is opt-in: with neither WEB_PASSWORD nor DISCORD_CLIENT_SECRET set, the
+ * server never starts.
  *
  * Failing closed matters here — a control surface for the bot should not appear on a
  * port just because someone deployed with a default config.
  */
 export function webSettings(): WebSettings | undefined {
-  const password = process.env.WEB_PASSWORD?.trim();
-  if (!password) return undefined;
+  const password = process.env.WEB_PASSWORD?.trim() ?? '';
+  const clientSecret = process.env.DISCORD_CLIENT_SECRET?.trim() ?? '';
+
+  // Either login method is enough to justify starting the server; neither means
+  // the panel stays off, which is the safe default for a control surface.
+  if (!password && !clientSecret) return undefined;
 
   const secret = process.env.WEB_SECRET?.trim();
   if (!secret || secret.length < 16) {
@@ -76,8 +92,27 @@ export function webSettings(): WebSettings | undefined {
     );
   }
 
+  const port = Number(process.env.WEB_PORT ?? 8080);
+
+  // The redirect must match the Developer Portal entry exactly. Behind a proxy the
+  // app cannot know its own public hostname, so WEB_URL supplies it; localhost is
+  // the fallback for local testing.
+  const base = webPublicUrl() ?? `http://localhost:${port}`;
+
+  const oauth = clientSecret
+    ? {
+        clientId: required('DISCORD_CLIENT_ID'),
+        clientSecret,
+        redirectUri: `${base}/auth/discord/callback`,
+      }
+    : undefined;
+
   return {
-    port: Number(process.env.WEB_PORT ?? 8080),
+    port,
+    oauth,
+    // Once Discord sign-in exists, a working shared password would bypass the
+    // allowlist entirely — so it is off unless deliberately re-enabled.
+    allowPassword: !oauth || process.env.WEB_ALLOW_PASSWORD === 'true',
     // Loopback by default. In production the app sits behind Caddy, and binding
     // 0.0.0.0 would expose the port directly on the public IP — reachable over
     // plain HTTP, bypassing TLS, with the password in cleartext. Override only

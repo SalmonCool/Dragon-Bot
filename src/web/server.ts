@@ -21,11 +21,21 @@ import {
   clearAttempts,
   clearCookieHeader,
   cookieHeader,
-  issueToken,
-  readToken,
-  verifyToken,
+  readSessionId,
+  signSessionId,
   type AuthConfig,
 } from './auth.js';
+import {
+  authorizeUrl,
+  beginState,
+  consumeState,
+  exchangeCode,
+  fetchProfile,
+  OAuthError,
+  type OAuthSettings,
+} from './oauth.js';
+import { createSession, destroySession, getSession } from './sessions.js';
+import { findUser, isAdmin, isAllowed, recordLogin } from './users.js';
 
 export interface WebConfig extends AuthConfig {
   port: number;
@@ -33,7 +43,14 @@ export interface WebConfig extends AuthConfig {
   host: string;
   /** Set when served behind HTTPS, so the session cookie gets the Secure flag. */
   secure: boolean;
+  /** Present once Discord sign-in is configured. */
+  oauth?: OAuthSettings;
+  /** Whether the shared password is still accepted. */
+  allowPassword: boolean;
 }
+
+/** The pseudo-user a shared-password login belongs to. */
+const PASSWORD_USER = 'shared-password';
 
 const STATIC_DIR = path.resolve(process.cwd(), 'web');
 
@@ -51,21 +68,62 @@ export function startWebServer(config: WebConfig): Server {
   // your own proxy appended.
   app.set('trust proxy', 1);
 
-  const requireAuth = (request: Request, response: Response, next: NextFunction): void => {
-    if (verifyToken(readToken(request), config.secret)) {
-      next();
-      return;
+  /**
+   * Resolves the cookie to a user, checking the allowlist on every request.
+   *
+   * Re-checking rather than trusting the session is what makes revocation take
+   * effect immediately: removing someone kills their sessions, but even a session
+   * that somehow survived would fail here on the next click.
+   */
+  const resolveUser = async (
+    request: Request,
+  ): Promise<{ id: string; admin: boolean } | undefined> => {
+    const sessionId = readSessionId(request, config.secret);
+    if (!sessionId) return undefined;
+
+    const session = await getSession(sessionId);
+    if (!session) return undefined;
+
+    if (session.userId === PASSWORD_USER) {
+      // A shared-password session is only as valid as the password still being
+      // accepted; turning it off logs those sessions out.
+      return config.allowPassword ? { id: PASSWORD_USER, admin: true } : undefined;
     }
-    response.status(401).json({ error: 'Not authenticated.' });
+
+    if (!(await isAllowed(session.userId))) return undefined;
+    return { id: session.userId, admin: await isAdmin(session.userId) };
+  };
+
+  const requireAuth = (
+    request: Request,
+    response: Response,
+    next: NextFunction,
+  ): void => {
+    void resolveUser(request).then((user) => {
+      if (user) {
+        // Handed to later routes so admin checks need no second lookup.
+        (request as Request & { user?: typeof user }).user = user;
+        next();
+        return;
+      }
+      response.status(401).json({ error: 'Not authenticated.' });
+    });
   };
 
   // --- auth ---------------------------------------------------------------
 
-  app.post('/api/login', (request, response) => {
+  app.post('/api/login', async (request, response) => {
     const ip = request.ip ?? 'unknown';
 
     if (!allowAttempt(ip)) {
       response.status(429).json({ error: 'Too many attempts. Try again later.' });
+      return;
+    }
+
+    if (!config.allowPassword) {
+      response
+        .status(403)
+        .json({ error: 'Password sign-in is disabled. Sign in with Discord.' });
       return;
     }
 
@@ -77,18 +135,97 @@ export function startWebServer(config: WebConfig): Server {
     }
 
     clearAttempts(ip);
-    response.setHeader('Set-Cookie', cookieHeader(issueToken(config.secret), config.secure));
+    const sessionId = await createSession(PASSWORD_USER);
+    response.setHeader(
+      'Set-Cookie',
+      cookieHeader(signSessionId(sessionId, config.secret), config.secure),
+    );
     response.json({ ok: true });
   });
 
-  app.post('/api/logout', (_request, response) => {
+  app.post('/api/logout', async (request, response) => {
+    // Clearing only the cookie would leave the session usable by anyone who had
+    // captured it, so the record goes too.
+    await destroySession(readSessionId(request, config.secret));
     response.setHeader('Set-Cookie', clearCookieHeader());
     response.json({ ok: true });
   });
 
-  app.get('/api/session', (request, response) => {
-    response.json({ authenticated: verifyToken(readToken(request), config.secret) });
+  app.get('/api/session', async (request, response) => {
+    const user = await resolveUser(request);
+    const sessionId = readSessionId(request, config.secret);
+    const session = sessionId ? await getSession(sessionId) : undefined;
+
+    // A signed-in user who is not allowed is "pending", not "logged out" — the
+    // difference is what lets the page say "waiting for approval" instead of
+    // bouncing them back to a login screen they just completed.
+    const pending =
+      !user && session !== undefined && session.userId !== PASSWORD_USER;
+
+    // The name is for the "waiting for approval" page, which otherwise cannot say
+    // who it thinks you are.
+    const record =
+      session && session.userId !== PASSWORD_USER
+        ? await findUser(session.userId)
+        : undefined;
+
+    response.json({
+      authenticated: user !== undefined,
+      pending,
+      admin: user?.admin ?? false,
+      user: record ? { id: record.id, username: record.username } : null,
+      methods: {
+        password: config.allowPassword,
+        discord: config.oauth !== undefined,
+      },
+    });
   });
+
+  // --- Discord sign-in ----------------------------------------------------
+
+  if (config.oauth) {
+    const oauth = config.oauth;
+
+    app.get('/auth/discord', (_request, response) => {
+      response.redirect(authorizeUrl(oauth, beginState()));
+    });
+
+    app.get('/auth/discord/callback', async (request, response) => {
+      const code = typeof request.query.code === 'string' ? request.query.code : '';
+      const state = typeof request.query.state === 'string' ? request.query.state : '';
+
+      // Single-use state ties this callback to the browser that started the flow.
+      // Without it, a crafted callback could make a victim adopt an attacker's
+      // session.
+      if (!consumeState(state)) {
+        response.status(400).send('Sign-in expired or was not started here. Try again.');
+        return;
+      }
+      if (!code) {
+        response.status(400).send('Discord did not return an authorization code.');
+        return;
+      }
+
+      try {
+        const profile = await fetchProfile(await exchangeCode(oauth, code));
+        const user = await recordLogin(profile.id, profile.globalName ?? profile.username);
+
+        // A session is issued even when pending, so the page can tell them they
+        // are awaiting approval rather than silently failing to log in.
+        const sessionId = await createSession(user.id);
+        response.setHeader(
+          'Set-Cookie',
+          cookieHeader(signSessionId(sessionId, config.secret), config.secure),
+        );
+        response.redirect('/');
+      } catch (error) {
+        const message =
+          error instanceof OAuthError ? error.message : 'Discord sign-in failed.';
+        if (!(error instanceof OAuthError)) console.error('OAuth callback failed:', error);
+        response.status(502).send(message);
+      }
+    });
+  }
 
   // --- state --------------------------------------------------------------
 
@@ -322,14 +459,16 @@ export function startWebServer(config: WebConfig): Server {
   const wss = new WebSocketServer({ noServer: true });
 
   server.on('upgrade', (request, socket, head) => {
-    if (!verifyToken(readToken(request), config.secret)) {
-      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
-      socket.destroy();
-      return;
-    }
+    void resolveUser(request as unknown as Request).then((user) => {
+      if (!user) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+        socket.destroy();
+        return;
+      }
 
-    wss.handleUpgrade(request, socket, head, (ws) => {
-      wss.emit('connection', ws, request);
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit('connection', ws, request);
+      });
     });
   });
 

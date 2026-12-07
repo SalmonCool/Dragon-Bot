@@ -78,6 +78,24 @@ body {
 .login-card button {
   width: 100%;
 }
+
+/* An anchor, because sign-in is a navigation to Discord rather than a fetch —
+   an OAuth redirect cannot be followed from XHR. */
+.button-link {
+  display: block;
+  width: 100%;
+  text-align: center;
+  background: var(--accent-soft);
+  color: #fff;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  padding: 10px 14px;
+  font: inherit;
+  text-decoration: none;
+}
+.button-link:hover {
+  background: var(--accent);
+}
 .login-card input {
   margin-bottom: 12px;
 }
