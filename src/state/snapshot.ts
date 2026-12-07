@@ -1,4 +1,4 @@
-import { session } from '../audio/session.js';
+import { session, type SessionProblem } from '../audio/session.js';
 import type { EntryState, QueueEntry } from '../audio/queue.js';
 import { currentStorage, type StorageView } from './storage-state.js';
 
@@ -40,6 +40,8 @@ export interface Snapshot {
   volumes: { music: number; ambience: number; sfx: number };
   /** null until the first reading completes. */
   storage: StorageView | null;
+  /** Recent failures, newest first. Shown in the UI rather than only logged. */
+  problems: SessionProblem[];
 }
 
 function view(entry: QueueEntry): QueueItemView {
@@ -78,5 +80,6 @@ export function buildSnapshot(): Snapshot {
       sfx: Math.round(gains.sfx * 100),
     },
     storage: currentStorage(),
+    problems: [...session.recentProblems],
   };
 }

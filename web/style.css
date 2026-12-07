@@ -634,6 +634,41 @@ button.wide {
   text-align: right;
 }
 
+/* --- problems --- */
+
+.problems {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.problems li {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  background: var(--panel-2);
+  border: 1px solid var(--danger);
+  border-radius: 6px;
+  font-size: 13px;
+}
+.problems .what {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+.problems .what strong {
+  display: block;
+  color: var(--danger);
+  font-weight: 600;
+}
+.problems .what small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
 /* --- toast --- */
 
 .toast {

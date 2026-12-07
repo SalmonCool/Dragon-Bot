@@ -411,6 +411,47 @@ function renderStorage(storage) {
   }
 }
 
+/**
+ * Recent failures, shown rather than only logged.
+ *
+ * A track that fails to resolve is dropped as the queue advances past it, so
+ * without this the only trace of a broken link is a journal line nobody running a
+ * game is watching.
+ */
+function renderProblems(problems) {
+  const panel = $('problems-panel');
+  const list = $('problems-list');
+
+  panel.classList.toggle('hidden', problems.length === 0);
+  list.replaceChildren();
+
+  for (const problem of problems) {
+    const li = document.createElement('li');
+
+    const what = document.createElement('span');
+    what.className = 'what';
+    const title = document.createElement('strong');
+    title.textContent = problem.title;
+    const when = document.createElement('small');
+    when.textContent = new Date(problem.at).toLocaleTimeString();
+    what.append(title, document.createTextNode(problem.message), when);
+
+    const dismiss = document.createElement('button');
+    dismiss.type = 'button';
+    dismiss.className = 'tiny';
+    dismiss.textContent = '✕';
+    dismiss.title = 'Dismiss';
+    dismiss.setAttribute('aria-label', 'Dismiss');
+    dismiss.addEventListener(
+      'click',
+      guard(() => post('/api/problems/dismiss', { id: problem.id })),
+    );
+
+    li.append(what, dismiss);
+    list.append(li);
+  }
+}
+
 function render(snapshot) {
   $('offline-banner').classList.toggle('hidden', snapshot.connected);
   if (snapshot.connected && snapshot.channel) {
@@ -444,6 +485,7 @@ function render(snapshot) {
   }
 
   renderStorage(snapshot.storage);
+  renderProblems(snapshot.problems ?? []);
 }
 
 // --- library --------------------------------------------------------------
@@ -841,6 +883,8 @@ for (const board of ['music', 'ambience', 'sfx']) {
   // Local filtering, so this fires on every keystroke without a debounce.
   $(`${board}-filter`).addEventListener('input', () => renderBoard(`${board}-board`));
 }
+
+$('clear-problems').addEventListener('click', guard(() => post('/api/problems/clear')));
 
 $('people-search').addEventListener('input', onSearchInput);
 

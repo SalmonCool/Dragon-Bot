@@ -442,9 +442,9 @@ export function startWebServer(config: WebConfig): Server {
     return false;
   };
 
+  // No voice guard: queueing is useful before the bot is summoned, and it is how
+  // you get tracks onto disk ahead of a session. Playback starts on /summon.
   app.post('/api/play', requireAuth, async (request, response) => {
-    if (!requireVoice(response)) return;
-
     const body = request.body as { name?: string; loop?: boolean };
     if (!body.name) {
       response.status(400).json({ error: 'Missing track name.' });
@@ -617,6 +617,19 @@ export function startWebServer(config: WebConfig): Server {
     }
 
     response.json({ ok: true });
+  });
+
+  app.post('/api/problems/dismiss', requireAuth, (request, response) => {
+    const id = (request.body as { id?: unknown }).id;
+    if (typeof id !== 'string') {
+      response.status(400).json({ error: 'Missing problem id.' });
+      return;
+    }
+    response.json({ ok: true, dismissed: session.dismissProblem(id) });
+  });
+
+  app.post('/api/problems/clear', requireAuth, (_request, response) => {
+    response.json({ ok: true, removed: session.clearProblems() });
   });
 
   app.post('/api/volume', requireAuth, (request, response) => {

@@ -40,6 +40,24 @@ const MAX_CONSECUTIVE_FAILURES = 3;
 /** yt-dlp reports progress many times a second; each change broadcasts a snapshot. */
 const PROGRESS_THROTTLE_MS = 700;
 
+/**
+ * A failure worth telling the user about.
+ *
+ * Kept because a failed entry is removed from the queue as the queue advances past
+ * it — so without this the only trace of a broken link is a line in the journal,
+ * which nobody running a game is watching.
+ */
+export interface SessionProblem {
+  id: string;
+  at: string;
+  /** What was being loaded, so the message has a subject. */
+  title: string;
+  message: string;
+}
+
+/** Bounded: this is a recent-failures list, not a log. */
+const MAX_PROBLEMS = 20;
+
 export interface ResolvedEntry {
   name: string;
   path: string;
@@ -88,6 +106,8 @@ export class AudioSession extends EventEmitter {
 
   private lastProgressEmit = 0;
 
+  private problems: SessionProblem[] = [];
+
   constructor() {
     super();
 
@@ -97,6 +117,7 @@ export class AudioSession extends EventEmitter {
 
     this.player.on('error', (error) => {
       console.error('Audio player error:', error);
+      this.recordProblem('Playback', error.message);
     });
 
     this.watchMixer();
@@ -109,6 +130,36 @@ export class AudioSession extends EventEmitter {
 
   private changed(): void {
     this.emit('change');
+  }
+
+  private recordProblem(title: string, message: string): void {
+    this.problems.unshift({
+      id: randomUUID(),
+      at: new Date().toISOString(),
+      title,
+      message,
+    });
+    this.problems = this.problems.slice(0, MAX_PROBLEMS);
+    this.changed();
+  }
+
+  get recentProblems(): readonly SessionProblem[] {
+    return [...this.problems];
+  }
+
+  dismissProblem(id: string): boolean {
+    const before = this.problems.length;
+    this.problems = this.problems.filter((problem) => problem.id !== id);
+    if (this.problems.length === before) return false;
+    this.changed();
+    return true;
+  }
+
+  clearProblems(): number {
+    const removed = this.problems.length;
+    this.problems = [];
+    if (removed > 0) this.changed();
+    return removed;
   }
 
   /**
@@ -150,6 +201,18 @@ export class AudioSession extends EventEmitter {
 
     this.player.play(resource);
     connection.subscribe(this.player);
+
+    // Layers belonged to the mixer that was just replaced, so whatever should be
+    // playing has to be re-established. This also covers tracks queued before the
+    // bot was summoned, and a reconnect after Discord moved voice servers.
+    if (this.current?.path) {
+      this.startLayer(this.current);
+    } else if (!this.current) {
+      void this.advance();
+    }
+    // A current entry still resolving needs nothing: the advance() awaiting it will
+    // start its layer on the new mixer when it completes.
+
     this.changed();
   }
 
@@ -196,7 +259,9 @@ export class AudioSession extends EventEmitter {
   enqueue(input: NewEntry): { position: number; entry: QueueEntry } {
     const entry = makeEntry(input);
 
-    if (!this.current) {
+    // Starting a layer with no connection would play into nothing, and attach()
+    // rebuilds the mixer anyway — so without voice the entry simply waits.
+    if (!this.current && this.attached) {
       void this.advanceTo(entry);
       return { position: 0, entry };
     }
@@ -218,7 +283,7 @@ export class AudioSession extends EventEmitter {
     let startedFirst = false;
     let rest = entries;
 
-    if (!this.current) {
+    if (!this.current && this.attached) {
       const [first, ...remaining] = entries;
       rest = remaining;
       startedFirst = true;
@@ -356,6 +421,9 @@ export class AudioSession extends EventEmitter {
       entry.progress = undefined;
       entry.error = error instanceof Error ? error.message : 'Could not load that track.';
       console.error(`Failed to resolve "${entry.title}":`, entry.error);
+      // Surfaced separately from the entry, which is about to be dropped from the
+      // queue — otherwise the failure would disappear along with it.
+      this.recordProblem(entry.title, entry.error);
       this.changed();
       return false;
     }

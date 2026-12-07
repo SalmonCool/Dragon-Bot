@@ -60,7 +60,8 @@
       </header>
 
       <div id="offline-banner" class="banner hidden">
-        The bot is not in a voice channel. Run <code>/summon</code> in Discord.
+        The bot is not in a voice channel. You can still queue music and it will
+        download ready to play — run <code>/summon</code> in Discord to start it.
       </div>
 
       <div class="layout">
@@ -229,6 +230,13 @@
           <section class="panel">
             <h2>Storage</h2>
             <div id="storage" class="storage muted">Reading…</div>
+          </section>
+
+          <!-- Only rendered when something has gone wrong. -->
+          <section class="panel hidden" id="problems-panel">
+            <h2>Problems</h2>
+            <ul id="problems-list" class="problems"></ul>
+            <button id="clear-problems" class="tiny ghost">Clear all</button>
           </section>
         </aside>
       </div>
