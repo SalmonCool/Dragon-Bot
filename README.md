@@ -157,11 +157,41 @@ instead of vanishing.
 turn red as they fill. The reading is cached and refreshed in the background, since
 measuring it walks every file in the library.
 
-**How auth works.** The password is compared server-side with a constant-time
-comparison; nothing derived from it reaches the browser. On success the server sets a
-signed `HttpOnly` `SameSite=Lax` cookie, and the WebSocket upgrade is rejected outright
-without it — an unauthenticated client never gets a live socket. Login attempts are
-rate-limited per IP.
+### Sign-in
+
+With `DISCORD_CLIENT_SECRET` set, people sign in with Discord and access is an
+explicit allowlist you manage in the panel. Setup:
+
+1. Developer Portal → your app → **OAuth2** → Client Secret → into `DISCORD_CLIENT_SECRET`
+2. Developer Portal → **OAuth2** → Redirects → add `<WEB_URL>/auth/discord/callback`,
+   which must match exactly
+3. `WEB_ADMINS` — your Discord user id, so you are an admin on first login
+
+Only the `identify` scope is requested. Access does not depend on guild membership or
+roles, so there is no reason to ask for them.
+
+**An unapproved signer-in is pending, not rejected.** They get a "waiting for
+approval" page and you approve them by name in the **Access** row, which is visible
+only to admins. Approval works on the session they already have — no second login.
+Without this, granting access would mean collecting 18-digit Discord ids by hand.
+
+**The allowlist is re-checked on every request**, so revoking someone takes effect on
+their next click rather than whenever their cookie expires. Their open sessions are
+deleted too, including live WebSockets.
+
+**Lockout guards.** You cannot deny, demote or remove your own account, and an admin
+listed in `WEB_ADMINS` cannot be demoted through the panel — that lives in the
+environment. If `data/users.json` is ever lost, `WEB_ADMINS` is how you get back in.
+
+Setting `DISCORD_CLIENT_SECRET` disables password sign-in, since a working shared
+password would bypass the allowlist entirely. `WEB_ALLOW_PASSWORD=true` restores it as
+a break-glass.
+
+**Cookies** carry an opaque session id, signed with `WEB_SECRET` so a tampered value is
+rejected before any lookup. Sessions live in `data/`, so a deploy does not sign
+everyone out. `SameSite=Lax` rather than `Strict`, because the OAuth callback is a
+cross-site navigation back from Discord and `Strict` would withhold the cookie on
+exactly that request.
 
 `WEB_SECURE=true` adds the `Secure` cookie flag. Set it only behind HTTPS; over plain
 HTTP the browser drops a Secure cookie and you can never log in.

@@ -155,6 +155,22 @@
               <div id="sfx-board" class="board"></div>
             </div>
           </details>
+
+          <!-- Admins only; unhidden once /api/session reports admin. -->
+          <details class="row hidden" id="row-access">
+            <summary>
+              <span class="row-name">Access</span>
+              <span class="row-summary" id="access-summary">&mdash;</span>
+            </summary>
+
+            <div class="row-body">
+              <h3>Pending requests <span id="pending-count" class="muted"></span></h3>
+              <ul id="pending-list" class="people"></ul>
+
+              <h3>People</h3>
+              <ul id="people-list" class="people"></ul>
+            </div>
+          </details>
         </div>
 
         <!-- Right: levels and storage. -->

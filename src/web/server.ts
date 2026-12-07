@@ -34,8 +34,24 @@ import {
   OAuthError,
   type OAuthSettings,
 } from './oauth.js';
-import { createSession, destroySession, getSession } from './sessions.js';
-import { findUser, isAdmin, isAllowed, recordLogin } from './users.js';
+import {
+  createSession,
+  destroySession,
+  destroySessionsFor,
+  getSession,
+} from './sessions.js';
+import {
+  findUser,
+  isAdmin,
+  isAllowed,
+  isBootstrapAdmin,
+  listUsers,
+  recordLogin,
+  remainingAdmins,
+  removeUser,
+  setAdmin,
+  setStatus,
+} from './users.js';
 
 export interface WebConfig extends AuthConfig {
   port: number;
@@ -226,6 +242,132 @@ export function startWebServer(config: WebConfig): Server {
       }
     });
   }
+
+  // --- access management (admins only) ------------------------------------
+
+  type Caller = { id: string; admin: boolean };
+  const callerOf = (request: Request): Caller =>
+    (request as Request & { user?: Caller }).user ?? { id: '', admin: false };
+
+  const requireAdmin = (
+    request: Request,
+    response: Response,
+    next: NextFunction,
+  ): void => {
+    if (callerOf(request).admin) {
+      next();
+      return;
+    }
+    response.status(403).json({ error: 'Administrators only.' });
+  };
+
+  app.get('/api/admin/users', requireAuth, requireAdmin, async (_request, response) => {
+    const all = await listUsers();
+    response.json({
+      users: all.map((user) => ({
+        id: user.id,
+        username: user.username,
+        status: user.status,
+        admin: user.admin || isBootstrapAdmin(user.id),
+        // Flagged so the UI can explain why some admins have no demote button.
+        locked: isBootstrapAdmin(user.id),
+        requestedAt: user.requestedAt,
+        lastSeenAt: user.lastSeenAt ?? null,
+      })),
+    });
+  });
+
+  /** Shared validation for every route that acts on another account. */
+  const targetOf = async (
+    request: Request,
+    response: Response,
+  ): Promise<string | undefined> => {
+    const id = (request.body as { id?: unknown }).id;
+    if (typeof id !== 'string' || id.length === 0) {
+      response.status(400).json({ error: 'Missing user id.' });
+      return undefined;
+    }
+    if (!(await findUser(id))) {
+      response.status(404).json({ error: 'No such user.' });
+      return undefined;
+    }
+    return id;
+  };
+
+  app.post('/api/admin/approve', requireAuth, requireAdmin, async (request, response) => {
+    const id = await targetOf(request, response);
+    if (!id) return;
+
+    const user = await setStatus(id, 'allowed', callerOf(request).id);
+    response.json({ ok: true, username: user?.username });
+  });
+
+  app.post('/api/admin/deny', requireAuth, requireAdmin, async (request, response) => {
+    const id = await targetOf(request, response);
+    if (!id) return;
+
+    const caller = callerOf(request);
+    if (id === caller.id) {
+      response.status(400).json({ error: 'You cannot revoke your own access.' });
+      return;
+    }
+    if ((await remainingAdmins(id)) < 1) {
+      response.status(400).json({ error: 'That would leave the panel with no administrator.' });
+      return;
+    }
+
+    const user = await setStatus(id, 'denied', caller.id);
+    // Revoking is meaningless if their open tabs keep working.
+    await destroySessionsFor(id);
+    response.json({ ok: true, username: user?.username });
+  });
+
+  app.post('/api/admin/remove', requireAuth, requireAdmin, async (request, response) => {
+    const id = await targetOf(request, response);
+    if (!id) return;
+
+    const caller = callerOf(request);
+    if (id === caller.id) {
+      response.status(400).json({ error: 'You cannot remove yourself.' });
+      return;
+    }
+    if ((await remainingAdmins(id)) < 1) {
+      response.status(400).json({ error: 'That would leave the panel with no administrator.' });
+      return;
+    }
+
+    await removeUser(id);
+    await destroySessionsFor(id);
+    response.json({ ok: true });
+  });
+
+  app.post('/api/admin/admin', requireAuth, requireAdmin, async (request, response) => {
+    const id = await targetOf(request, response);
+    if (!id) return;
+
+    const admin = Boolean((request.body as { admin?: unknown }).admin);
+    const caller = callerOf(request);
+
+    if (!admin) {
+      if (id === caller.id) {
+        response.status(400).json({ error: 'You cannot remove your own admin rights.' });
+        return;
+      }
+      if ((await remainingAdmins(id)) < 1) {
+        response.status(400).json({ error: 'That would leave the panel with no administrator.' });
+        return;
+      }
+      if (isBootstrapAdmin(id)) {
+        response.status(400).json({
+          error: 'That account is an admin via WEB_ADMINS; change the environment instead.',
+        });
+        return;
+      }
+    }
+
+    const user = await setAdmin(id, admin);
+    response.json({ ok: true, username: user?.username, admin: user?.admin });
+  });
 
   // --- state --------------------------------------------------------------
 

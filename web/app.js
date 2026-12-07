@@ -17,6 +17,8 @@ const toastEl = $('toast');
 
 let socket = null;
 let reconnectDelay = 1000;
+/** Who we are signed in as, so self-destructive actions can be disabled. */
+let me = { id: null, admin: false };
 
 // --- helpers --------------------------------------------------------------
 
@@ -173,8 +175,12 @@ function showApp() {
   loginView.classList.add('hidden');
   pendingView.classList.add('hidden');
   appView.classList.remove('hidden');
+
+  $('row-access').classList.toggle('hidden', !me.admin);
+
   connectSocket();
   void loadLibraries();
+  void loadAccess().catch((error) => toast(error.message, true));
 }
 
 // --- websocket ------------------------------------------------------------
@@ -504,6 +510,129 @@ function reportQueued(result) {
   toast(result.position === 0 ? 'Playing now.' : `Queued at ${result.position}.`);
 }
 
+// --- access management (admins only) --------------------------------------
+
+/**
+ * Loaded on demand rather than pushed over the WebSocket.
+ *
+ * The snapshot is audio state that every viewer shares; the user list is
+ * administrative, changes rarely, and only admins may see it — so broadcasting it
+ * to everyone would be both wasteful and wrong.
+ */
+async function loadAccess() {
+  if (!me.admin) return;
+
+  const { users } = await api('/api/admin/users');
+  const pending = users.filter((user) => user.status === 'pending');
+  const rest = users.filter((user) => user.status !== 'pending');
+
+  $('pending-count').textContent = pending.length ? `(${pending.length})` : '';
+  $('access-summary').textContent = pending.length
+    ? `${pending.length} awaiting approval`
+    : `${rest.filter((u) => u.status === 'allowed').length} with access`;
+
+  renderPeople($('pending-list'), pending, 'No requests.', (user) => [
+    personButton('Approve', false, async () => {
+      await post('/api/admin/approve', { id: user.id });
+      toast(`${user.username} approved.`);
+      await loadAccess();
+    }),
+    personButton('Deny', true, async () => {
+      await post('/api/admin/deny', { id: user.id });
+      await loadAccess();
+    }),
+  ]);
+
+  renderPeople($('people-list'), rest, 'Nobody yet.', (user) => {
+    const actions = [];
+    const self = user.id === me.id;
+
+    if (user.status === 'allowed') {
+      // A WEB_ADMINS account cannot be demoted here — that lives in the
+      // environment — and nobody may demote or remove themselves.
+      actions.push(
+        personButton(
+          user.admin ? 'Demote' : 'Make admin',
+          false,
+          async () => {
+            await post('/api/admin/admin', { id: user.id, admin: !user.admin });
+            await loadAccess();
+          },
+          self || (user.admin && user.locked),
+        ),
+      );
+      actions.push(
+        personButton('Revoke', true, async () => {
+          await post('/api/admin/deny', { id: user.id });
+          await loadAccess();
+        }, self),
+      );
+    } else {
+      actions.push(
+        personButton('Allow', false, async () => {
+          await post('/api/admin/approve', { id: user.id });
+          await loadAccess();
+        }),
+      );
+    }
+
+    actions.push(
+      personButton('Remove', true, async () => {
+        await post('/api/admin/remove', { id: user.id });
+        await loadAccess();
+      }, self),
+    );
+
+    return actions;
+  });
+}
+
+function renderPeople(container, users, emptyText, actionsFor) {
+  container.replaceChildren();
+
+  if (users.length === 0) {
+    const note = document.createElement('li');
+    note.className = 'empty-note';
+    note.textContent = emptyText;
+    container.append(note);
+    return;
+  }
+
+  for (const user of users) {
+    const li = document.createElement('li');
+
+    const who = document.createElement('span');
+    who.className = 'who';
+    who.textContent = user.username;
+
+    const detail = document.createElement('small');
+    const bits = [user.id];
+    if (user.admin) bits.push(user.locked ? 'admin (via config)' : 'admin');
+    if (user.status === 'denied') bits.push('revoked');
+    if (user.id === me.id) bits.push('you');
+    detail.textContent = bits.join(' · ');
+    who.append(detail);
+
+    const actions = document.createElement('span');
+    actions.className = 'person-actions';
+    actions.append(...actionsFor(user));
+
+    li.append(who, actions);
+    container.append(li);
+  }
+}
+
+function personButton(label, danger, action, disabled = false) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = danger ? 'tiny danger' : 'tiny';
+  button.textContent = label;
+  button.disabled = disabled;
+  if (disabled) button.title = 'Not allowed on your own account';
+  button.addEventListener('click', guard(() => withPending(button, action)));
+  return button;
+}
+
 // --- wiring ---------------------------------------------------------------
 
 $('login-form').addEventListener('submit', async (event) => {
@@ -611,6 +740,7 @@ $('pending-logout').addEventListener(
 (async () => {
   try {
     const session = await api('/api/session');
+    me = { id: session.user?.id ?? null, admin: session.admin === true };
     if (session.authenticated) showApp();
     else if (session.pending) showPending(session.user?.username);
     else showLogin(session.methods);

@@ -490,6 +490,49 @@ button.wide {
   padding: 4px 0;
 }
 
+/* --- people (access management) --- */
+
+.people {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.people li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  margin-bottom: 6px;
+  background: var(--panel-2);
+  font-size: 14px;
+}
+.people .who {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.people .who small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+}
+.people .person-actions {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+.people .empty-note {
+  color: var(--muted);
+  font-style: italic;
+  border: none;
+  background: none;
+  padding: 4px 0;
+}
+
 /* --- soundboard --- */
 
 .board {
