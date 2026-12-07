@@ -143,6 +143,12 @@ shows what it is playing in its header even while closed, and opens to reveal it
 controls and quick picks. Levels and storage sit on the right. Open/closed state is
 remembered per browser.
 
+**Quick picks.** Each board has a filter box above it, matching on both the display
+title and the underlying filename — a downloaded track's filename often carries words
+its title does not. Filtering is local, so it responds on every keystroke without
+touching the server. Tiles are wide enough for a real YouTube title and wrap to two
+lines; the full title is in the tooltip.
+
 **Queue controls.** Each row carries move up/down, play-now and remove. Those act on
 the entry's id rather than its position, because the queue can advance between the
 page rendering a row and your click arriving — an index would hit whichever track had

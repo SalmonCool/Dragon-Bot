@@ -474,21 +474,55 @@ async function loadLibraries() {
   buildBoard($('sfx-board'), effects, (name) => post('/api/sfx', { name }));
 }
 
+/**
+ * Each board keeps its full item list so filtering is local.
+ *
+ * The library is already in memory and rarely more than a few hundred entries, so
+ * filtering in the browser is instant and costs the server nothing — no debounce or
+ * round trip needed, unlike the Discord member search.
+ */
+const boards = new Map();
+
 function buildBoard(container, items, action) {
+  boards.set(container.id, { container, items, action });
+  renderBoard(container.id);
+}
+
+function renderBoard(containerId) {
+  const board = boards.get(containerId);
+  if (!board) return;
+
+  const { container, items, action } = board;
+  const filterInput = $(containerId.replace('-board', '-filter'));
+  const needle = (filterInput?.value ?? '').trim().toLowerCase();
+
+  // Name as well as title: a downloaded track's filename often carries words the
+  // display title does not.
+  const shown = needle
+    ? items.filter(
+        (item) =>
+          item.title.toLowerCase().includes(needle) ||
+          item.name.toLowerCase().includes(needle),
+      )
+    : items;
+
   container.replaceChildren();
 
-  if (items.length === 0) {
+  if (shown.length === 0) {
     const note = document.createElement('div');
     note.className = 'empty-note';
-    note.textContent = 'Nothing here yet.';
+    // Distinguishing these matters: one means "add some audio", the other means
+    // "your filter is too narrow".
+    note.textContent = items.length === 0 ? 'Nothing here yet.' : 'No matches.';
     container.append(note);
     return;
   }
 
-  for (const item of items) {
+  for (const item of shown) {
     const button = document.createElement('button');
     button.type = 'button';
     button.textContent = item.title;
+    // The clamp hides the rest of a long title, so the tooltip carries it in full.
     button.title = item.title;
     button.addEventListener(
       'click',
@@ -801,6 +835,11 @@ for (const layer of ['music', 'ambience', 'sfx']) {
     'change',
     guard(() => post('/api/volume', { layer, level: Number(slider.value) })),
   );
+}
+
+for (const board of ['music', 'ambience', 'sfx']) {
+  // Local filtering, so this fires on every keystroke without a debounce.
+  $(`${board}-filter`).addEventListener('input', () => renderBoard(`${board}-board`));
 }
 
 $('people-search').addEventListener('input', onSearchInput);

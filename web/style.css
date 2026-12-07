@@ -537,21 +537,36 @@ button.wide {
 
 .board {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  /* Wide enough for a real YouTube title. At 130px these were unreadable
+     single-line stubs, which made the boards useless for anything downloaded
+     rather than hand-named. */
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   gap: 8px;
-  max-height: 300px;
+  max-height: 380px;
   overflow-y: auto;
 }
 .board button {
   text-align: left;
   font-size: 13px;
-  padding: 10px 12px;
+  line-height: 1.35;
+  padding: 9px 12px;
+  /* Uniform height whether a title takes one line or two, so the grid stays tidy. */
+  min-height: 46px;
   background: var(--panel-2);
   border-color: var(--line);
   color: var(--text);
+  /* Two lines then ellipsis, rather than truncating mid-first-line. */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+/* Narrower than a normal input: these sit above a board, not in a form row. */
+.filter {
+  font-size: 13px;
+  padding: 7px 10px;
 }
 .board button:hover:not(:disabled) {
   background: var(--accent-soft);
