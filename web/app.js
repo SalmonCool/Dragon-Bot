@@ -88,14 +88,17 @@ function guard(fn) {
 async function withPending(button, fn) {
   if (button.disabled) return;
 
-  const original = button.textContent;
+  // Child nodes, not textContent: a tile's label lives in a span that carries the
+  // line clamp, and assigning textContent would delete it — permanently breaking
+  // that tile's layout after its first click.
+  const original = [...button.childNodes];
   button.disabled = true;
-  button.textContent = 'Working…';
+  button.replaceChildren(document.createTextNode('Working…'));
 
   try {
     await fn();
   } finally {
-    button.textContent = original;
+    button.replaceChildren(...original);
     button.disabled = false;
   }
 }
@@ -590,7 +593,11 @@ function renderBoard(containerId) {
     const play = document.createElement('button');
     play.type = 'button';
     play.className = 'tile-play';
-    play.textContent = item.title;
+    // Title goes in a span: the button is a flex container for centring, and the
+    // two-line clamp has to sit on a child of it.
+    const label = document.createElement('span');
+    label.textContent = item.title;
+    play.append(label);
     // The clamp hides the rest of a long title, so the tooltip carries it in full.
     play.title = item.title;
     play.addEventListener(

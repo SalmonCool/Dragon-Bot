@@ -556,12 +556,24 @@ button.wide {
   font-size: 13px;
   line-height: 1.35;
   padding: 9px 12px;
-  /* Uniform height whether a title takes one line or two, so the grid stays tidy. */
-  min-height: 46px;
+  /*
+   * Fixed, not min-height: a minimum still lets a two-line title grow past a
+   * one-line one, which is what made the grid uneven. 56px is two lines of text
+   * plus padding and borders, so every tile matches whatever its title needs.
+   */
+  height: 56px;
   background: var(--panel-2);
   border-color: var(--line);
   color: var(--text);
-  /* Two lines then ellipsis, rather than truncating mid-first-line. */
+  /* Centres a one-line title in the fixed box instead of stranding it at the top. */
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+}
+
+/* The clamp lives on an inner span, because -webkit-box cannot also be the flex
+   container that does the centring. */
+.tile-play > span {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
