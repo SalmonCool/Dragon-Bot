@@ -1,7 +1,18 @@
 import { findSound } from '../audio/library.js';
 import type { NewEntry } from '../audio/queue.js';
-import { isSpotifyUrl, resolveSpotifyTrack } from './spotify.js';
-import { isUrl, ResolveError } from './youtube.js';
+import {
+  isSpotifyCollectionUrl,
+  isSpotifyUrl,
+  MAX_PLAYLIST_TRACKS,
+  resolveSpotifyCollection,
+  resolveSpotifyTrack,
+} from './spotify.js';
+import {
+  isUrl,
+  isYouTubePlaylistUrl,
+  ResolveError,
+  resolveYouTubePlaylist,
+} from './youtube.js';
 
 /**
  * Builds a queue entry from whatever the user typed, without downloading anything.
@@ -49,5 +60,61 @@ export async function buildMusicEntry(input: string, loop: boolean): Promise<New
     name: sound.name,
     path: sound.path,
     source: { kind: 'library', name: sound.name },
+  };
+}
+
+// --- playlists ------------------------------------------------------------
+
+export interface PlaylistImport {
+  /** Human label for the reply: the playlist's name, or the collection kind. */
+  label: string;
+  entries: NewEntry[];
+  /** True when the link held more tracks than the cap allows. */
+  truncated: boolean;
+}
+
+export function isPlaylistUrl(input: string): boolean {
+  return isSpotifyCollectionUrl(input) || isYouTubePlaylistUrl(input);
+}
+
+/**
+ * Expands a playlist link into queue entries, downloading nothing.
+ *
+ * Per-track loop is deliberately ignored here: looping every track of a fifty-track
+ * playlist would mean the first one never ends, so the queue would never advance.
+ */
+export async function buildPlaylistEntries(input: string): Promise<PlaylistImport> {
+  if (isSpotifyCollectionUrl(input)) {
+    const collection = await resolveSpotifyCollection(input);
+    return {
+      label: `Spotify ${collection.kind}`,
+      truncated: collection.truncated,
+      entries: collection.tracks.map((track) => ({
+        title: track.title,
+        artist: track.artist,
+        loop: false,
+        durationSeconds: track.durationSeconds,
+        source: {
+          kind: 'spotify' as const,
+          spotifyId: track.spotifyId,
+          query: track.query,
+        },
+      })),
+    };
+  }
+
+  const playlist = await resolveYouTubePlaylist(input, MAX_PLAYLIST_TRACKS);
+  return {
+    label: playlist.title,
+    truncated: playlist.truncated,
+    entries: playlist.items.map((item) => ({
+      title: item.title,
+      loop: false,
+      durationSeconds: item.durationSeconds,
+      source: {
+        kind: 'url' as const,
+        url: `https://www.youtube.com/watch?v=${item.videoId}`,
+      },
+    })),
   };
 }

@@ -2,7 +2,12 @@ import { SlashCommandBuilder } from 'discord.js';
 import { suggestSounds } from '../../audio/library.js';
 import { session } from '../../audio/session.js';
 import { ResolveError } from '../../sources/youtube.js';
-import { buildMusicEntry } from '../../sources/entries.js';
+import {
+  buildMusicEntry,
+  buildPlaylistEntries,
+  isPlaylistUrl,
+} from '../../sources/entries.js';
+import { MAX_PLAYLIST_TRACKS } from '../../sources/spotify.js';
 import { requireSession } from './shared.js';
 import type { Command } from '../command.js';
 
@@ -37,6 +42,20 @@ export const play: Command = {
     if (!(await requireSession(interaction, true))) return;
 
     try {
+      if (isPlaylistUrl(input)) {
+        const imported = await buildPlaylistEntries(input);
+        const { added, startedFirst } = session.enqueueMany(imported.entries);
+        const capped = imported.truncated
+          ? ` — capped at ${MAX_PLAYLIST_TRACKS}`
+          : '';
+
+        await interaction.editReply(
+          `Imported **${added}** track(s) from **${imported.label}**${capped}.` +
+            (startedFirst ? ' Starting the first one now.' : ''),
+        );
+        return;
+      }
+
       // Queued without downloading: the file is fetched when the entry reaches the
       // front, so /play answers immediately even for a track that is not on disk.
       const built = await buildMusicEntry(input, loop);

@@ -452,3 +452,85 @@ export async function ytdlpVersion(): Promise<string | undefined> {
     return undefined;
   }
 }
+
+// --- playlists ------------------------------------------------------------
+
+export interface PlaylistItem {
+  videoId: string;
+  title: string;
+  durationSeconds?: number;
+}
+
+/**
+ * Whether a link should be treated as a playlist.
+ *
+ * A single video URL often carries `list=` too, because it was opened from within a
+ * playlist. Treating that as a playlist would queue fifty tracks when the user
+ * pasted one song, so a specific video always wins.
+ */
+export function isYouTubePlaylistUrl(input: string): boolean {
+  const value = input.trim();
+  if (!/youtube\.com|youtu\.be/i.test(value)) return false;
+  if (!/[?&]list=/.test(value)) return false;
+  return !/[?&]v=/.test(value);
+}
+
+interface FlatEntry {
+  id?: string;
+  title?: string;
+  duration?: number | null;
+}
+
+/**
+ * Lists a playlist's videos without extracting each one.
+ *
+ * --flat-playlist is the whole point: a normal extraction would run the full
+ * per-video pipeline, including the JavaScript challenge, fifty times over.
+ */
+export async function resolveYouTubePlaylist(
+  url: string,
+  max: number,
+): Promise<{ title: string; items: PlaylistItem[]; truncated: boolean }> {
+  // One past the cap, so truncation is detectable rather than guessed at.
+  const stdout = await ytdlp([
+    '--flat-playlist',
+    '--dump-single-json',
+    '--no-warnings',
+    '--playlist-items', `1-${max + 1}`,
+    ...cookieArgs(),
+    url,
+  ]);
+
+  let parsed: { title?: string; entries?: FlatEntry[] };
+  try {
+    parsed = JSON.parse(stdout) as { title?: string; entries?: FlatEntry[] };
+  } catch {
+    throw new ResolveError('Could not read that playlist from yt-dlp.');
+  }
+
+  const entries = parsed.entries ?? [];
+  const items = entries
+    .map((entry): PlaylistItem | undefined => {
+      if (!entry.id || !entry.title) return undefined;
+      // yt-dlp uses these placeholder titles for videos it cannot see.
+      if (/^\[(private|deleted) video\]$/i.test(entry.title)) return undefined;
+      return {
+        videoId: entry.id,
+        title: entry.title,
+        durationSeconds: entry.duration ?? undefined,
+      };
+    })
+    .filter((item): item is PlaylistItem => item !== undefined);
+
+  if (items.length === 0) {
+    throw new ResolveError(
+      'That playlist has no playable videos — it may be private or empty.',
+    );
+  }
+
+  return {
+    title: parsed.title ?? 'YouTube playlist',
+    items: items.slice(0, max),
+    truncated: items.length > max,
+  };
+}

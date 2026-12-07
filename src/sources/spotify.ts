@@ -201,3 +201,150 @@ export async function resolveSpotifyTrack(input: string): Promise<SpotifyTrack> 
     query: artists ? `${artists.join(' ')} ${title}` : title,
   };
 }
+
+// --- playlists and albums -------------------------------------------------
+
+/** Hard cap on an import, so one link cannot make the queue unusable. */
+export const MAX_PLAYLIST_TRACKS = 50;
+
+export interface SpotifyPlaylistTrack {
+  spotifyId: string;
+  title: string;
+  artist?: string;
+  durationSeconds?: number;
+  query: string;
+}
+
+export function isSpotifyCollectionUrl(input: string): boolean {
+  return /open\.spotify\.com\/(?:intl-\w+\/)?(playlist|album)\/|spotify:(playlist|album):/i.test(
+    input.trim(),
+  );
+}
+
+function collectionRef(input: string): { kind: 'playlist' | 'album'; id: string } {
+  const value = input.trim();
+  const match =
+    value.match(/open\.spotify\.com\/(?:intl-\w+\/)?(playlist|album)\/([A-Za-z0-9]+)/i) ??
+    value.match(/spotify:(playlist|album):([A-Za-z0-9]+)/i);
+
+  if (!match) throw new ResolveError("That doesn't look like a Spotify playlist or album link.");
+  return { kind: match[1]!.toLowerCase() as 'playlist' | 'album', id: match[2]! };
+}
+
+/**
+ * Pulls a JSON array out of embedded page data by brace counting.
+ *
+ * A regex cannot do this: trackList entries contain their own arrays (content
+ * rating labels), so any non-greedy bracket match stops at the first inner `]`.
+ * Strings are tracked too, since titles legitimately contain brackets.
+ */
+function extractJsonArray(html: string, key: string): unknown[] | undefined {
+  const marker = `"${key}":`;
+  const keyAt = html.indexOf(marker);
+  if (keyAt === -1) return undefined;
+
+  const start = html.indexOf('[', keyAt);
+  if (start === -1) return undefined;
+
+  // Compared as char codes rather than literals: a backslash in a string literal
+  // is its own escaping hazard, and this scanner exists precisely to handle them.
+  const QUOTE = 34;
+  const BACKSLASH = 92;
+  const OPEN_BRACKET = 91;
+  const CLOSE_BRACKET = 93;
+  const OPEN_BRACE = 123;
+  const CLOSE_BRACE = 125;
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = start; i < html.length; i += 1) {
+    const code = html.charCodeAt(i);
+
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (code === BACKSLASH) escaped = true;
+      else if (code === QUOTE) inString = false;
+      continue;
+    }
+
+    if (code === QUOTE) {
+      inString = true;
+    } else if (code === OPEN_BRACKET || code === OPEN_BRACE) {
+      depth += 1;
+    } else if (code === CLOSE_BRACKET || code === CLOSE_BRACE) {
+      depth -= 1;
+      if (depth === 0) {
+        try {
+          return JSON.parse(html.slice(start, i + 1)) as unknown[];
+        } catch {
+          return undefined;
+        }
+      }
+    }
+  }
+
+  return undefined;
+}
+
+interface EmbedTrack {
+  uri?: string;
+  title?: string;
+  subtitle?: string;
+  duration?: number;
+}
+
+/**
+ * Reads a playlist or album's tracks from the embed page.
+ *
+ * Same credential-free route as a single track: the embed carries a structured
+ * trackList with title, artist and duration per entry.
+ */
+export async function resolveSpotifyCollection(input: string): Promise<{
+  kind: 'playlist' | 'album';
+  tracks: SpotifyPlaylistTrack[];
+  truncated: boolean;
+}> {
+  const { kind, id } = collectionRef(input);
+  const html = await get(`https://open.spotify.com/embed/${kind}/${id}`, 'text/html');
+
+  const raw = extractJsonArray(html, 'trackList');
+  if (!raw || raw.length === 0) {
+    throw new ResolveError(
+      `Could not read any tracks from that Spotify ${kind}. It may be private or empty.`,
+    );
+  }
+
+  const all = (raw as EmbedTrack[])
+    .map((item): SpotifyPlaylistTrack | undefined => {
+      const trackId = item.uri?.match(/spotify:track:([A-Za-z0-9]+)/)?.[1];
+      const title = item.title?.trim();
+      if (!trackId || !title) return undefined;
+
+      const artist = item.subtitle?.trim() || undefined;
+      // The subtitle lists every credited artist, which for a modern single can be
+      // five names. Searching on all of them produces a 150-character query that
+      // matches worse than the primary artist alone, so display and search diverge.
+      const primary = artist?.split(/,\s*/).slice(0, 2).join(' ');
+
+      return {
+        spotifyId: trackId,
+        title,
+        artist,
+        durationSeconds: item.duration ? Math.round(item.duration / 1000) : undefined,
+        query: primary ? `${primary} ${title}` : title,
+      };
+    })
+    .filter((track): track is SpotifyPlaylistTrack => track !== undefined);
+
+  if (all.length === 0) {
+    throw new ResolveError(`That Spotify ${kind} contained no playable tracks.`);
+  }
+
+  return {
+    kind,
+    tracks: all.slice(0, MAX_PLAYLIST_TRACKS),
+    truncated: all.length > MAX_PLAYLIST_TRACKS,
+  };
+}

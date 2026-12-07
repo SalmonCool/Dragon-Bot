@@ -224,6 +224,31 @@ Resolved tracks record their Spotify id in the manifest, so pasting the same lin
 again is served straight from the library — no second search, and no chance of landing
 on a different video than last time.
 
+## Playlists
+
+`/play` accepts playlist and album links as well as single tracks:
+
+```
+https://open.spotify.com/playlist/...
+https://open.spotify.com/album/...
+https://www.youtube.com/playlist?list=...
+```
+
+Up to **50 tracks** per import; past that the link is truncated and the reply says so.
+
+**Importing downloads nothing.** Entries are queued as titles and resolved one at a
+time as the queue advances, so a fifty-track import is instant, the disk only fills
+with what you actually play, and skipping after three songs costs nothing. Each entry
+shows its own state in `/queue show` and in the web UI — waiting, loading with a
+percentage, or failed with a reason.
+
+A YouTube link carrying both `v=` and `list=` is treated as a **single video**. Those
+links are what you get when opening a video from inside a playlist, so honouring the
+playlist would queue fifty tracks when you pasted one song.
+
+Per-track loop is ignored for playlists: looping every track would mean the first one
+never ends and the queue never advances.
+
 ### Bot detection and cookies
 
 `Sign in to confirm you're not a bot` means YouTube has flagged the request as
