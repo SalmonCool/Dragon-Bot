@@ -3,8 +3,13 @@
 import 'dotenv/config';
 
 import { startBot } from './bot/client.js';
+import { installResolver } from './sources/resolver.js';
 import { webSettings } from './config.js';
 import { startWebServer } from './web/server.js';
+
+// Queue entries are resolved lazily, and the session is handed the resolver rather
+// than importing it — see the note on EntryResolver in audio/session.ts.
+installResolver();
 
 const client = await startBot();
 

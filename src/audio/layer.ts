@@ -47,6 +47,16 @@ export class Layer {
   readonly filePath: string;
   gain: number;
 
+  /**
+   * While paused the layer stops feeding the mixer but stays alive.
+   *
+   * pull() returns null without consuming its buffer, which the mixer already
+   * treats as "emit silence for this layer" — so pausing music leaves ambience and
+   * effects running untouched. Pausing the AudioPlayer instead would silence every
+   * layer at once, since they all share one player.
+   */
+  paused = false;
+
   private readonly process: ChildProcessWithoutNullStreams;
   private readonly chunks: Buffer[] = [];
   private buffered = 0;
@@ -120,6 +130,9 @@ export class Layer {
    */
   pull(bytes: number): Buffer | null {
     if (this.destroyed) return null;
+    // Deliberately before the buffer check: a paused layer must not consume, so
+    // playback resumes exactly where it left off rather than skipping ahead.
+    if (this.paused) return null;
 
     if (this.buffered < bytes) {
       if (!this.streamEnded) return null;

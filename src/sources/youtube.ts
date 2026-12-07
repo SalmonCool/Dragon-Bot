@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -100,41 +100,104 @@ function slugify(title: string): string {
   );
 }
 
+/**
+ * Translates a yt-dlp failure into something a user can act on.
+ *
+ * Shared by the buffered metadata path and the streaming download path, so both
+ * report the same diagnosis for the same underlying failure.
+ */
+function mapYtDlpError(stderr: string, code: string | undefined): ResolveError {
+  if (code === 'ENOENT') {
+    return new ResolveError(
+      'yt-dlp is not installed or not on PATH. Install it (`winget install yt-dlp` ' +
+        'or `pip install -U yt-dlp`), or set YTDLP_PATH in .env.',
+    );
+  }
+
+  // Surface YouTube's own complaint rather than a generic failure — the
+  // bot-detection message in particular is one you need to see verbatim.
+  if (/Sign in to confirm|not a bot/i.test(stderr)) {
+    return new ResolveError(
+      cookiesPath()
+        ? 'YouTube is still blocking this request despite the cookies file. The ' +
+          'cookies may have expired — export a fresh cookies.txt and try again.'
+        : 'YouTube is blocking this request as automated traffic, which is common ' +
+          'on datacenter IPs. Set YTDLP_COOKIES to a cookies.txt exported from a ' +
+          'logged-in browser — see README.md.',
+    );
+  }
+  if (/Video unavailable|Private video|removed/i.test(stderr)) {
+    return new ResolveError('That video is unavailable, private, or removed.');
+  }
+
+  return new ResolveError(
+    `yt-dlp failed: ${stderr.split('\n').find(Boolean) ?? 'unknown error'}`,
+  );
+}
+
 async function ytdlp(args: string[]): Promise<string> {
   try {
     const { stdout } = await run(ytdlpBinary(), args, { maxBuffer: MAX_BUFFER });
     return stdout;
   } catch (error) {
-    const stderr = (error as { stderr?: string }).stderr ?? '';
-    const code = (error as { code?: string }).code;
-
-    if (code === 'ENOENT') {
-      throw new ResolveError(
-        'yt-dlp is not installed or not on PATH. Install it (`winget install yt-dlp` ' +
-          'or `pip install -U yt-dlp`), or set YTDLP_PATH in .env.',
-      );
-    }
-
-    // Surface YouTube's own complaint rather than a generic failure — the
-    // bot-detection message in particular is one you need to see verbatim.
-    if (/Sign in to confirm|not a bot/i.test(stderr)) {
-      throw new ResolveError(
-        cookiesPath()
-          ? 'YouTube is still blocking this request despite the cookies file. The ' +
-            'cookies may have expired — export a fresh cookies.txt and try again.'
-          : 'YouTube is blocking this request as automated traffic, which is common ' +
-            'on datacenter IPs. Set YTDLP_COOKIES to a cookies.txt exported from a ' +
-            'logged-in browser — see README.md.',
-      );
-    }
-    if (/Video unavailable|Private video|removed/i.test(stderr)) {
-      throw new ResolveError('That video is unavailable, private, or removed.');
-    }
-
-    throw new ResolveError(
-      `yt-dlp failed: ${stderr.split('\n').find(Boolean) ?? 'unknown error'}`,
+    throw mapYtDlpError(
+      (error as { stderr?: string }).stderr ?? '',
+      (error as { code?: string }).code,
     );
   }
+}
+
+/** Matches yt-dlp's per-line progress, e.g. `[download]  45.2% of 3.50MiB at ...`. */
+const PROGRESS_LINE = /\[download\]\s+([\d.]+)%/;
+
+/**
+ * Runs a download, reporting progress as it goes.
+ *
+ * Uses spawn rather than execFile because progress must be read while the process
+ * runs; a buffered call only yields output once the download has already finished,
+ * which is precisely when the progress has stopped being interesting.
+ */
+function ytdlpDownload(
+  args: readonly string[],
+  onProgress?: (fraction: number) => void,
+): Promise<void> {
+  return new Promise((settle, fail) => {
+    // --newline makes yt-dlp emit progress as discrete lines rather than rewriting
+    // one line with carriage returns, which is unparseable from a stream.
+    const child = spawn(ytdlpBinary(), ['--newline', '--progress', ...args], {
+      windowsHide: true,
+    });
+
+    let stderr = '';
+    let partial = '';
+
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => {
+      partial += chunk;
+      const lines = partial.split(/\r?\n/);
+      // Whatever arrived without a terminating newline waits for the next chunk.
+      partial = lines.pop() ?? '';
+
+      for (const line of lines) {
+        const match = PROGRESS_LINE.exec(line);
+        if (match && onProgress) onProgress(Number(match[1]) / 100);
+      }
+    });
+
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk: string) => {
+      stderr += chunk;
+    });
+
+    child.on('error', (error) => {
+      fail(mapYtDlpError(stderr, (error as NodeJS.ErrnoException).code));
+    });
+
+    child.on('close', (code) => {
+      if (code === 0) settle();
+      else fail(mapYtDlpError(stderr, undefined));
+    });
+  });
 }
 
 async function fetchMetadata(url: string): Promise<YtDlpMetadata> {
@@ -211,7 +274,11 @@ async function fromCache(
  * Downloads a URL into the given category, or returns the existing file if it has
  * already been fetched.
  */
-export async function resolveUrl(url: string, category: Category): Promise<ResolvedTrack> {
+export async function resolveUrl(
+  url: string,
+  category: Category,
+  onProgress?: (fraction: number) => void,
+): Promise<ResolvedTrack> {
   return dedupe(`url:${category}:${url}`, async () => {
     const metadata = await fetchMetadata(url);
     assertPlayable(metadata);
@@ -223,7 +290,7 @@ export async function resolveUrl(url: string, category: Category): Promise<Resol
       // Manifest says we have it but the file is gone — fall through and re-download.
     }
 
-    return download(metadata, category, url);
+    return download(metadata, category, url, undefined, onProgress);
   });
 }
 
@@ -239,9 +306,10 @@ export async function resolveSearch(
   query: string,
   category: Category,
   spotifyId?: string,
+  onProgress?: (fraction: number) => void,
 ): Promise<ResolvedTrack> {
   return dedupe(`search:${category}:${query}`, () =>
-    resolveSearchUncoordinated(query, category, spotifyId),
+    resolveSearchUncoordinated(query, category, spotifyId, onProgress),
   );
 }
 
@@ -249,6 +317,7 @@ async function resolveSearchUncoordinated(
   query: string,
   category: Category,
   spotifyId?: string,
+  onProgress?: (fraction: number) => void,
 ): Promise<ResolvedTrack> {
   if (spotifyId) {
     const known = await findBySpotifyId(spotifyId);
@@ -273,7 +342,13 @@ async function resolveSearchUncoordinated(
     }
   }
 
-  return download(metadata, category, `https://www.youtube.com/watch?v=${metadata.id}`, spotifyId);
+  return download(
+    metadata,
+    category,
+    `https://www.youtube.com/watch?v=${metadata.id}`,
+    spotifyId,
+    onProgress,
+  );
 }
 
 async function download(
@@ -281,21 +356,25 @@ async function download(
   category: Category,
   source: string,
   spotifyId?: string,
+  onProgress?: (fraction: number) => void,
 ): Promise<ResolvedTrack> {
   const url = source;
   const base = `${slugify(metadata.title)}-${metadata.id}`;
   const outputTemplate = path.join(categoryDir(category), `${base}.%(ext)s`);
 
-  await ytdlp([
-    '--no-playlist',
-    '--no-warnings',
-    '--format', 'bestaudio/best',
-    // Keep the source encoding; ffmpeg decodes it at play time. Transcoding here
-    // would cost CPU and quality for no benefit.
-    '--output', outputTemplate,
-    ...cookieArgs(),
-    url,
-  ]);
+  await ytdlpDownload(
+    [
+      '--no-playlist',
+      '--no-warnings',
+      '--format', 'bestaudio/best',
+      // Keep the source encoding; ffmpeg decodes it at play time. Transcoding here
+      // would cost CPU and quality for no benefit.
+      '--output', outputTemplate,
+      ...cookieArgs(),
+      url,
+    ],
+    onProgress,
+  );
 
   // yt-dlp picks the extension, so find what actually landed.
   const directory = categoryDir(category);

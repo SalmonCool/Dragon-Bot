@@ -2,7 +2,8 @@ import { SlashCommandBuilder } from 'discord.js';
 import { suggestSounds } from '../../audio/library.js';
 import { session } from '../../audio/session.js';
 import { ResolveError } from '../../sources/youtube.js';
-import { requireSession, resolveSound } from './shared.js';
+import { buildMusicEntry } from '../../sources/entries.js';
+import { requireSession } from './shared.js';
 import type { Command } from '../command.js';
 
 export const play: Command = {
@@ -36,21 +37,18 @@ export const play: Command = {
     if (!(await requireSession(interaction, true))) return;
 
     try {
-      const sound = await resolveSound('tracks', input);
-      const position = session.enqueue({
-        name: sound.name,
-        title: sound.title,
-        path: sound.path,
-        loop,
-      });
+      // Queued without downloading: the file is fetched when the entry reaches the
+      // front, so /play answers immediately even for a track that is not on disk.
+      const built = await buildMusicEntry(input, loop);
+      const { position } = session.enqueue(built);
 
       const suffix = loop ? ' *(looping)*' : '';
-      const downloaded = sound.fresh ? ' — downloaded' : '';
+      const pending = built.path ? '' : ' — loading';
 
       await interaction.editReply(
         position === 0
-          ? `Playing **${sound.title}**${suffix}${downloaded}`
-          : `Queued **${sound.title}**${suffix} at position ${position}${downloaded}`,
+          ? `Playing **${built.title}**${suffix}${pending}`
+          : `Queued **${built.title}**${suffix} at position ${position}`,
       );
     } catch (error) {
       const message =

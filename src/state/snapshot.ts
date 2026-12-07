@@ -1,4 +1,5 @@
 import { session } from '../audio/session.js';
+import type { EntryState, QueueEntry } from '../audio/queue.js';
 
 /**
  * The serialisable view of what the bot is doing.
@@ -7,17 +8,48 @@ import { session } from '../audio/session.js';
  * connections — it crosses a network boundary, and keeping it dumb means the web
  * layer can never accidentally reach into audio internals.
  */
+
+export interface QueueItemView {
+  /** Stable handle for remove / play-now / reorder. */
+  id: string;
+  title: string;
+  artist: string | null;
+  loop: boolean;
+  /** pending and resolving entries have no file yet. */
+  state: EntryState;
+  /** 0..1 while downloading, else null. */
+  progress: number | null;
+  durationSeconds: number | null;
+  /** Why it failed, so the UI can show it rather than silently skipping. */
+  error: string | null;
+}
+
 export interface Snapshot {
   /** Whether the bot is in a voice channel. Controls are useless if false. */
   connected: boolean;
   channel: string | null;
   music: {
-    current: { title: string; name: string; loop: boolean } | null;
-    queue: { title: string; name: string; loop: boolean }[];
+    current: QueueItemView | null;
+    queue: QueueItemView[];
+    paused: boolean;
+    repeat: boolean;
   };
   ambience: { title: string } | null;
   sfx: { id: string; title: string }[];
   volumes: { music: number; ambience: number; sfx: number };
+}
+
+function view(entry: QueueEntry): QueueItemView {
+  return {
+    id: entry.id,
+    title: entry.title,
+    artist: entry.artist ?? null,
+    loop: entry.loop,
+    state: entry.state,
+    progress: entry.progress ?? null,
+    durationSeconds: entry.durationSeconds ?? null,
+    error: entry.error ?? null,
+  };
 }
 
 export function buildSnapshot(): Snapshot {
@@ -29,14 +61,10 @@ export function buildSnapshot(): Snapshot {
     connected: session.attached,
     channel: session.channel ?? null,
     music: {
-      current: current
-        ? { title: current.title, name: current.name, loop: current.loop }
-        : null,
-      queue: session.queued.map((track) => ({
-        title: track.title,
-        name: track.name,
-        loop: track.loop,
-      })),
+      current: current ? view(current) : null,
+      queue: session.queued.map(view),
+      paused: session.musicPaused,
+      repeat: session.repeat,
     },
     ambience: ambience ? { title: ambience } : null,
     sfx: session.activeSfx.map((layer) => ({ id: layer.id, title: layer.label })),

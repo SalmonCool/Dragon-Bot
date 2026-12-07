@@ -8,6 +8,7 @@ import { session } from '../audio/session.js';
 import { webPublicUrl } from '../config.js';
 import { buildSnapshot } from '../state/snapshot.js';
 import { ResolveError } from '../sources/youtube.js';
+import { buildMusicEntry } from '../sources/entries.js';
 import { resolveForWeb } from './playback.js';
 import {
   allowAttempt,
@@ -120,14 +121,9 @@ export function startWebServer(config: WebConfig): Server {
     }
 
     try {
-      const sound = await resolveForWeb('tracks', body.name);
-      const position = session.enqueue({
-        name: sound.name,
-        title: sound.title,
-        path: sound.path,
-        loop: Boolean(body.loop),
-      });
-      response.json({ ok: true, position });
+      const built = await buildMusicEntry(body.name, Boolean(body.loop));
+      const { position, entry } = session.enqueue(built);
+      response.json({ ok: true, position, id: entry.id, title: entry.title });
     } catch (error) {
       response
         .status(error instanceof ResolveError ? 400 : 500)

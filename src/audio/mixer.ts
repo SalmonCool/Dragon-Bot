@@ -65,6 +65,18 @@ export class Mixer extends Readable {
     }
   }
 
+  /** Pauses or resumes every layer of one kind, leaving the others playing. */
+  setKindPaused(kind: Layer['kind'], paused: boolean): void {
+    for (const layer of this.layers.values()) {
+      if (layer.kind === kind) layer.paused = paused;
+    }
+  }
+
+  isKindPaused(kind: Layer['kind']): boolean {
+    const layers = [...this.layers.values()].filter((layer) => layer.kind === kind);
+    return layers.length > 0 && layers.every((layer) => layer.paused);
+  }
+
   override _read(): void {
     // Buffer.alloc zero-fills, so an empty frame is already silence.
     const frame = Buffer.alloc(FRAME_BYTES);
